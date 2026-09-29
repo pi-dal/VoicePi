@@ -28,7 +28,6 @@ ASSET_NAME_VALUE="${ASSET_NAME:-$(basename "$ASSET_PATH_VALUE")}"
 BUILD_VERSION_VALUE="${PACKAGE_BUILD_VERSION:-${GITHUB_RUN_NUMBER:-$(date '+%Y%m%d%H%M%S')}}"
 REPOSITORY_VALUE="${GITHUB_REPOSITORY:-pi-dal/VoicePi}"
 RELEASE_URL_VALUE="${RELEASE_URL:-https://github.com/${REPOSITORY_VALUE}/releases/download/${TAG_NAME_VALUE}/${ASSET_NAME_VALUE}}"
-OUTPUT_CASK_PATH_VALUE="${OUTPUT_CASK_PATH:-Casks/voicepi.rb}"
 
 PACKAGE_VERSION="$VERSION_VALUE" PACKAGE_BUILD_VERSION="$BUILD_VERSION_VALUE" ./Scripts/package_zip.sh
 
@@ -38,12 +37,6 @@ if [ ! -f "$ASSET_PATH_VALUE" ]; then
 fi
 
 SHA256_VALUE=$(shasum -a 256 "$ASSET_PATH_VALUE" | awk '{print $1}')
-
-VERSION="$VERSION_VALUE" \
-SHA256="$SHA256_VALUE" \
-RELEASE_URL="$RELEASE_URL_VALUE" \
-OUTPUT_PATH="$OUTPUT_CASK_PATH_VALUE" \
-./Scripts/write_homebrew_cask.sh >/dev/null
 
 write_output() {
   key="$1"
@@ -63,6 +56,5 @@ write_output asset_name "$ASSET_NAME_VALUE"
 write_output sha256 "$SHA256_VALUE"
 write_output release_url "$RELEASE_URL_VALUE"
 write_output package_build_version "$BUILD_VERSION_VALUE"
-write_output cask_path "$OUTPUT_CASK_PATH_VALUE"
 
 echo "Prepared release asset: $ASSET_PATH_VALUE"

@@ -48,13 +48,11 @@ VoicePi is released under the [MIT License](LICENSE).
 - `Package.swift` — SwiftPM manifest
 - `Makefile` — build, verify, package, run, install, and clean helpers
 - `.github/workflows/ci.yml` — macOS test workflow for pushes and pull requests
-- `.github/workflows/release.yml` — tag-driven GitHub Release and Homebrew cask update workflow
-- `Casks/voicepi.rb` — Homebrew cask definition kept in sync with tagged releases
+- `.github/workflows/release.yml` — tag-driven GitHub Release workflow; the Homebrew cask is maintained in [pi-dal/homebrew-tap](https://github.com/pi-dal/homebrew-tap)
 - `Scripts/test.sh` — repository-level test entrypoint for Swift, shell, and `site/` workspace checks
 - `Scripts/verify.sh` — development verification workflow that builds the debug app bundle
 - `Scripts/package.sh` — release packaging workflow that verifies first, then exports the release app bundle
 - `Scripts/prepare_release.sh` — release helper that packages the zip asset, computes SHA256, and refreshes the cask metadata
-- `Scripts/write_homebrew_cask.sh` — Homebrew cask writer used by the release workflow
 - `Scripts/bundle_app.sh` — legacy alias that forwards to the packaging workflow
 - `docs/changelogs/` — per-release changelog files consumed by the release workflow
 - `docs/changelogs/TEMPLATE.md` — release changelog template
@@ -168,14 +166,13 @@ to:
 
 ## Install with Homebrew
 
-VoicePi can be installed through Homebrew by tapping this repository directly:
+VoicePi can be installed through the centralized [pi-dal Homebrew tap](https://github.com/pi-dal/homebrew-tap):
 
 ```sh
-brew tap pi-dal/voicepi https://github.com/pi-dal/VoicePi
-brew install --cask pi-dal/voicepi/voicepi
+brew install --cask pi-dal/tap/voicepi
 ```
 
-The release workflow keeps `Casks/voicepi.rb` aligned with the latest tagged GitHub Release so the cask points at the matching zip asset and checksum.
+After a new release is published, update its cask and release-asset checksum in the tap.
 
 ## Distribution
 
@@ -263,7 +260,7 @@ Signing alone is not enough for a smooth external install experience. If you dis
 The repository ships with two GitHub Actions workflows:
 
 - `CI` runs `./Scripts/test.sh` on macOS for pull requests.
-- `Release` runs when you push a tag that starts with `v`, packages `dist/release/VoicePi-<version>.zip`, creates or updates the matching GitHub Release from `docs/changelogs/v<version>.md`, and rewrites `Casks/voicepi.rb` on `main`.
+- `Release` runs when you push a tag that starts with `v`, packages `dist/release/VoicePi-<version>.zip`, and creates or updates the matching GitHub Release from `docs/changelogs/v<version>.md`.
 
 VoicePi follows Epoch Semantic Versioning, using the normal SemVer `MAJOR` position as `epoch * 1000 + technical_major`. In practice:
 
@@ -281,7 +278,7 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The tag should follow `v<semver>`, for example `v1.2.3`. The workflow uses the tag version for both the GitHub Release asset URL and the Homebrew cask metadata.
+The tag should follow `v<semver>`, for example `v1.2.3`. The Homebrew cask in [pi-dal/homebrew-tap](https://github.com/pi-dal/homebrew-tap) must be updated after the release asset is published.
 
 ### Release changelog workflow (required)
 

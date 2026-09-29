@@ -101,9 +101,9 @@ enum AppUpdateError: LocalizedError {
 
 enum HomebrewUpdateInstructions {
     static let readmeInstallURL = "https://github.com/pi-dal/VoicePi#install-with-homebrew"
-    static let tapCommand = "brew tap pi-dal/voicepi https://github.com/pi-dal/VoicePi"
-    static let installCommand = "brew install --cask pi-dal/voicepi/voicepi"
-    static let upgradeCommand = "brew upgrade --cask pi-dal/voicepi/voicepi"
+    static let tapCommand = "brew tap pi-dal/tap"
+    static let installCommand = "brew install --cask pi-dal/tap/voicepi"
+    static let upgradeCommand = "brew upgrade --cask pi-dal/tap/voicepi"
 
     static let combinedCommands =
         """

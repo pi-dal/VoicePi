@@ -72,32 +72,3 @@ jobs:
           else
             gh release create "$TAG_NAME" "$ASSET_PATH" --title "$TAG_NAME" --notes-file "$RELEASE_NOTES_PATH"
           fi
-
-      - name: Check out default branch for Homebrew cask update
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: repo-main
-          fetch-depth: 0
-
-      - name: Update repository Homebrew cask
-        working-directory: release-src
-        env:
-          VERSION: ${{ steps.prepare.outputs.version }}
-          SHA256: ${{ steps.prepare.outputs.sha256 }}
-          RELEASE_URL: ${{ steps.prepare.outputs.release_url }}
-          OUTPUT_PATH: ${{ github.workspace }}/repo-main/Casks/voicepi.rb
-        run: ./Scripts/write_homebrew_cask.sh
-
-      - name: Commit Homebrew cask update
-        working-directory: repo-main
-        run: |
-          if git diff --quiet -- Casks/voicepi.rb; then
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/voicepi.rb
-          git commit -m "chore: update Homebrew cask for ${{ steps.prepare.outputs.version }}"
-          git push origin HEAD:${{ github.event.repository.default_branch }}

@@ -167,6 +167,9 @@ describe("renderApp", () => {
     expect(sunnyHtml).not.toContain("Nice. Here’s the fast lane.");
     expect(homebrewFollowupHtml).toContain("The faster route.");
     expect(homebrewFollowupHtml).toContain("The simple path.");
+    expect(homebrewFollowupHtml).toContain("brew tap pi-dal/tap");
+    expect(homebrewFollowupHtml).toContain("pi-dal/tap/voicepi");
+    expect(homebrewFollowupHtml).not.toContain("pi-dal/voicepi/voicepi");
     expect(downloadFollowupHtml).toContain("The classic way.");
     expect(downloadFollowupHtml).toContain("Direct. Simple.");
   });

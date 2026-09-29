@@ -4,7 +4,7 @@ const installContent: Record<InstallTab, { title: string; detail: string; comman
   homebrew: {
     title: "The simple path.",
     detail: "Two terminal lines. One tool. Always up to date.",
-    command: `brew tap pi-dal/voicepi https://github.com/pi-dal/VoicePi\nbrew install --cask pi-dal/voicepi/voicepi`,
+    command: `brew tap pi-dal/tap\nbrew install --cask pi-dal/tap/voicepi`,
     cta: "Brew Guide",
     href: "https://github.com/pi-dal/VoicePi#install-with-homebrew",
     followup: "The faster route.",
@@ -14,10 +14,7 @@ const installContent: Record<InstallTab, { title: string; detail: string; comman
         <span class="token-prompt">$</span>
         <span class="token-command">brew</span>
         <span class="token-subcommand">tap</span>
-        <span class="token-value">pi-dal/voicepi \\</span>
-      </span>
-      <span class="command-line command-continuation">
-        <span class="token-url">https://github.com/pi-dal/VoicePi</span>
+        <span class="token-value">pi-dal/tap</span>
       </span>
       <span class="command-line">
         <span class="token-prompt">$</span>
@@ -26,7 +23,7 @@ const installContent: Record<InstallTab, { title: string; detail: string; comman
         <span class="token-flag">--cask \\</span>
       </span>
       <span class="command-line command-continuation">
-        <span class="token-value">pi-dal/voicepi/voicepi</span>
+        <span class="token-value">pi-dal/tap/voicepi</span>
       </span>
     `
   },

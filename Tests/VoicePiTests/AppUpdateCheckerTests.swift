@@ -111,9 +111,9 @@ struct AppUpdateCheckerTests {
     func homebrewInstructionsIncludeTapInstallAndUpgradeCommands() {
         let instructions = HomebrewUpdateInstructions.combinedCommands
 
-        #expect(instructions.contains("brew tap pi-dal/voicepi https://github.com/pi-dal/VoicePi"))
-        #expect(instructions.contains("brew install --cask pi-dal/voicepi/voicepi"))
-        #expect(instructions.contains("brew upgrade --cask pi-dal/voicepi/voicepi"))
+        #expect(instructions.contains("brew tap pi-dal/tap"))
+        #expect(instructions.contains("brew install --cask pi-dal/tap/voicepi"))
+        #expect(instructions.contains("brew upgrade --cask pi-dal/tap/voicepi"))
     }
 
     @Test
