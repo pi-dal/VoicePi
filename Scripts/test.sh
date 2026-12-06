@@ -6,6 +6,14 @@ if [ ! -f "Package.swift" ] || [ ! -f "Makefile" ]; then
   exit 1
 fi
 
+echo "==> Checking source structure"
+./Scripts/check_source_structure.sh
+
+echo
+echo "==> Checking shell script lint"
+./Scripts/check_shell_scripts.sh
+
+echo
 echo "==> Running Swift tests"
 set -- test
 

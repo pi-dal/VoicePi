@@ -113,7 +113,14 @@ vi.stubGlobal("document", {
     removeChild: vi.fn(),
     innerHTML: "",
   },
-  documentElement: { style: {} as CSSStyleDeclaration, addEventListener: vi.fn() },
+  documentElement: {
+    style: {
+      cssText: "",
+      setProperty: vi.fn(),
+      removeProperty: vi.fn()
+    } as unknown as CSSStyleDeclaration,
+    addEventListener: vi.fn()
+  },
   querySelector: vi.fn(),
   querySelectorAll: mockQuerySelectorAll,
   createElement: (tag: string) => makeEl(tag),
