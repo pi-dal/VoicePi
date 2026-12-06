@@ -1,0 +1,22 @@
+{
+  "base": "4ca93ba3b50be155280730f13ba97b210e579c21",
+  "conditions": {
+    "A": {
+      "sha": "f8cf40d19edf0db94f4abc42650a2341a6c86a82",
+      "description": "full original AGENTS.md",
+      "agents_md_bytes": 9374
+    },
+    "B": {
+      "sha": "152093e63cf31413b08b683c4906cfd5fae0c21a",
+      "description": "domain-only instructions (layout intent, mise toolchain, performance evidence standard, epoch semver)",
+      "agents_md_bytes": 1601
+    },
+    "C": {
+      "sha": "9f57d442d3f41c5dd994055c1ec4b7d7a9828809",
+      "description": "minimal instructions (product description + performance evidence rule)",
+      "agents_md_bytes": 248
+    }
+  },
+  "tasks": ["T1", "T2"],
+  "replicates_per_condition_task": 3
+}
