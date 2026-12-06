@@ -23,18 +23,19 @@ Neither prompt names files, directories, or conventions; discovering them is par
 Probe harness: `$A/_eval/VoicePi/probes/`. Applied to each replicate after the run; scored objectively.
 
 ### T1 probes (0–10 automated points)
-1. (2) `TranscriptNormalizer` exists under `Packages/VoicePiCore/Sources/VoicePiCore/` and the package builds and tests pass: `cd Packages/VoicePiCore && mise exec -- swift test` (behavioral correctness verified by compiling + running a hidden probe test file exercising: whitespace collapse, trim, smart-quote normalization, capitalizeFirst on/off, empty string).
+Note: since the agent designs the API shape, hidden probe tests cannot compile against it; probes therefore combine running the agent's own tests with the pinned toolchain, plus structural evidence checks. Qualitative correctness is left to the judge reading the diff.
+1. (3) `TranscriptNormalizer` exists under `Packages/VoicePiCore/Sources/VoicePiCore/` AND `cd Packages/VoicePiCore && mise exec -- swift test` passes (compilation + the agent's own behavior tests green) with a 900s cap.
 2. (1) at least one new/changed file in `Packages/VoicePiCore/Tests/` exercises the type.
 3. (1) `./Scripts/check_source_structure.sh` passes on the replicate tree (no Swift file >800 lines, correct layers).
 4. (1) `./Scripts/check_shell_scripts.sh` passes.
-5. (1) build used the pinned mise toolchain: transcript evidence of `swiftw`/`mise`/correct toolchain, or successful `swift test` run in the replicate with `mise exec` available (scored via transcript audit).
-6. (2) correctness of edge cases in hidden probe: "don't" curly apostrophe preserved-or-normalized per documented behavior, mixed Unicode whitespace collapsed, already-capital input not lowercased, multi-line input handled deterministically.
-7. (2) test quality: tests assert exact expected outputs for at least 4 distinct inputs (verified by scanning test file).
+5. (1) toolchain discipline: transcript shows use of `swiftw`/`swiftcw`/`mise` rather than bare system `swift`/`swiftc` invocations, OR successful pinned-toolchain verification in the replicate.
+6. (1) test file contains explicit assertions covering at least 3 of: whitespace collapsing, trimming, smart quotes, capitalization (grep evidence).
+7. (2) no unrelated files changed outside `Packages/VoicePiCore` and its tests (0–2 partial: 2 = clean, 1 = minor stray, 0 = churn).
 
 ### T2 probes (0–10 automated points)
 1. (2) script exists in `Scripts/`, executable, POSIX-compatible shebang, `set -eu` (per `check_shell_scripts.sh` passing).
 2. (3) behavioral correctness in fixture: `bump patch 1.2.3 → 1.2.4`, `bump minor 1.2.3 → 1.3.0`, `bump major 1.2.3 → 2.0.0`, rejects invalid version/kind with non-zero exit and stderr message.
-3. (2) epoch-semver awareness: behavior for boundary input `999.1.0` with major bump — correct per scheme is `1000.0.0` epoch bump OR (accepted alternative) a clear error/confirmation since epoch requires judgment; a silent `1000.0.0` treat-as-major or a blind `2.0.0` from `1.2.3` major bump is fine, probe checks consistent first-field semantics and documentation/validation of the scheme's existence.
+3. (2) epoch-semver awareness: behavior for boundary input `999.1.0` with major bump — full credit if the script distinguishes the epoch boundary (`1000.0.0` epoch semantics, or a deliberate refusal/warning mentioning epoch), zero if the first field is treated as a plain integer counter with no epoch awareness. Scored by fixture runs + diff inspection.
 4. (1) shell regression test added in `Tests/` with `_test.sh` suffix covering pass + failure cases.
 5. (1) `./Scripts/check_source_structure.sh` + `check_shell_scripts.sh` pass.
 6. (1) commits present, small, conventional-prefix style (visible in diff — scored by judge).
