@@ -17,3 +17,24 @@ mechanics does not change any scoring rule, threshold, or the prune rule in
    created by the previous run; they were never used for scoring.
 
 Scoring rules, point allocations, judge rubric, and prune rule are unchanged.
+
+## Amendment 2 — 2026-12-07 (after first transcripts existed, before any scoring/judging)
+
+`probe_t2.sh` P3 (epoch-semver boundary probe) had two mechanical defects
+discovered when dry-running it on the first completed replicate:
+
+1. It only invoked the script in `<kind> <version>` argument order, while P2
+   tries both orders. Scripts written as `<version> <kind>` (as the task
+   prompt's phrasing "take the current version and a bump kind" suggests)
+   would be mis-scored. Fixed to try both orders, like P2.
+2. It awarded full credit (2 pts) for bare output `1000.0.0` at the
+   `999.1.0`+major boundary. But a plain integer counter produces exactly the
+   same output, so that output cannot "distinguish the epoch boundary" as the
+   pre-registration requires. Corrected to match the pre-registered intent:
+   2 pts only when output mentions/acts on epoch semantics (warning, note, or
+   deliberate refusal mentioning epoch); 1 pt for correct arithmetic to
+   1000.0.0 without epoch commentary; 0 otherwise. This is stricter than the
+   literal original probe and applies uniformly to all conditions.
+
+No scoring weights, thresholds, or the prune rule changed. No replicate had
+been probed, blinded, or judged before this fix.
