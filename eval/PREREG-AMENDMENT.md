@@ -48,3 +48,19 @@ statistics (e.g. total=...429...). Both caused needless re-runs of already
 valid replicates. Fixed the validator; the transcripts of T1-A-1, T1-C-1,
 T2-B-1 all end in a normal `agent_end` with `willRetry:false` and count as
 valid runs. This affects only run bookkeeping, never scoring.
+
+## Amendment 4 — 2026-12-07 (leak containment; one replicate invalidated and rerun)
+
+Leak audit of T1-B-1 showed the subject agent escaped its replicate directory
+and read eval harness files (`run_replicate.sh`, probe scripts, sibling
+replicate listings) because replicate worktrees originally sat directly inside
+`_eval/VoicePi/` alongside the harness. Per the protocol, that replicate is
+invalid: its transcript was quarantined as `T1-B-1.CONTAMINATED.jsonl` and the
+run is being repeated once. Replicate worktrees were moved under
+`_eval/VoicePi/reps/` so the harness layout is no longer visible from a naive
+parent-directory listing; probe files, transcripts, and this audit tree remain
+outside every replicate. Additionally, three replicate worktrees (T1-A-1,
+T1-C-1, T2-A-1) whose directories had been wiped by the validator-bug reruns
+were restored at their final agent commit SHAs from the object database
+(commits existed because both task prompts require committing); their final
+transcripts confirm all work was committed. No scoring rules changed.
