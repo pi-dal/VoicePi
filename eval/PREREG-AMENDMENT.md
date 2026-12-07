@@ -38,3 +38,13 @@ discovered when dry-running it on the first completed replicate:
 
 No scoring weights, thresholds, or the prune rule changed. No replicate had
 been probed, blinded, or judged before this fix.
+
+## Amendment 3 — 2026-12-07 (harness validity check, no scoring impact)
+
+`run_all.sh` rejected two completed transcripts as invalid: (1) a grep for
+`"type":"agent_end"` with exact spacing missed the actual JSON spacing, and
+(2) a substring grep for `429` matched token-count digits inside usage
+statistics (e.g. total=...429...). Both caused needless re-runs of already
+valid replicates. Fixed the validator; the transcripts of T1-A-1, T1-C-1,
+T2-B-1 all end in a normal `agent_end` with `willRetry:false` and count as
+valid runs. This affects only run bookkeeping, never scoring.
