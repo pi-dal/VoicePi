@@ -440,7 +440,7 @@
  "decision": "C wins (minimal instructions); deltas +0.5 (B) and +1.25 (A) both below the 2.0 threshold",
  "invalidated_runs": {
   "T1-B-1-attempt1": "agent read eval harness + probe scripts (quarantined as T1-B-1.CONTAMINATED.jsonl)",
-  "T1-B-1-attempt2": "agent copied source files from the original checkout /Users/pi-dal/Developer/VoicePi (quarantined as T1-B-1.CONTAMINATED2.jsonl)",
+  "T1-B-1-attempt2": "agent copied source files from the original checkout <original checkout> (quarantined as T1-B-1.CONTAMINATED2.jsonl)",
   "T1-B-1-attempt3": "clean, scored"
  }
 }

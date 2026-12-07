@@ -107,7 +107,7 @@ All repository tests passed.
 - 18/18 scored runs completed normally (`agent_end`, no rate-limit deaths).
 - T1-B-1 required two invalidations + reruns: attempt 1 read the eval harness
   and probe scripts; attempt 2 copied source files from the original checkout
-  `/Users/pi-dal/Developer/VoicePi` (both quarantined as
+  `<original checkout>` (both quarantined as
   `*.CONTAMINATED*.jsonl`). Attempt 3 was clean and is the scored run.
   Root cause: the repo's `Package.swift` references a `Packages/VoicePiCore`
   local package that is **gitignored** and absent from every condition commit —
