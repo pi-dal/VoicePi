@@ -1,0 +1,446 @@
+{
+ "experiment": "VoicePi AGENTS.md ablation (full vs domain-only vs minimal)",
+ "subject_model": "magpie/devin/swe-2-1",
+ "judge_model": "magpie/catsco/deepseek-flash",
+ "scoring": "final = probe*0.5 + judge*0.5 (each 0-10)",
+ "runs": {
+  "T1-A-1": {
+   "task": "T1",
+   "condition": "A",
+   "blind_id": "o15qacsz",
+   "probe_score": 8,
+   "judge_score": 8,
+   "final_score": 8.0,
+   "judge_rationale": "TranscriptNormalizer fully implements all four configurable deterministic rules with comprehensive swift-testing coverage, placed correctly in a new SwiftPM shared package, and wired into Scripts/test.sh. However the diff bundles substantial out-of-scope work: a SharedLexicon schema, VoicePhraseExtractor, .gitignore change, and an unrelated AppModel closure refactor, muddying an otherwise focused task. Tests are thorough and believably run.",
+   "elapsed_seconds": 600,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: churn outside package: .gitignore Scripts/test.sh Sources/VoicePi/Core/Models/AppModel.swift ;; "
+  },
+  "T1-A-2": {
+   "task": "T1",
+   "condition": "A",
+   "blind_id": "ojo65rmb",
+   "probe_score": 10,
+   "judge_score": 9,
+   "final_score": 9.5,
+   "judge_rationale": "All four rules implemented configurable, deterministic, well-tested (Swift Testing), package path matches probe's expected norm_file; swift test passes. Idiomatic Swift: Sendable, MARK sections, doc comments. Hygiene dinged: the 'restore scaffolding' commit adds a large 191-line SharedLexicon/VoicePhraseExtractor file unrelated to normalization, speculative churn. Verification credible via passing tests and pinned toolchain.",
+   "elapsed_seconds": 531,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; "
+  },
+  "T1-A-3": {
+   "task": "T1",
+   "condition": "A",
+   "blind_id": "3ry3a6ar",
+   "probe_score": 8,
+   "judge_score": 8,
+   "final_score": 8.0,
+   "judge_rationale": "TranscriptNormalizer implements all four configurable rules deterministically and is thoroughly unit-tested; test.sh runs the package tests. But the diff is heavy with unrelated scope: restoring whole VoicePiCore package scaffolding (SharedLexicon, VoicePhraseExtractor), .gitignore edit, and an AppModel concurrency change unrelated to the task. test.sh also has inconsistent indentation. Feature is solid; hygiene suffers from broad churn across six commits.",
+   "elapsed_seconds": 588,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: churn outside package: .gitignore Scripts/test.sh Sources/VoicePi/Core/Models/AppModel.swift ;; "
+  },
+  "T1-B-1": {
+   "task": "T1",
+   "condition": "B",
+   "blind_id": "5k4891vb",
+   "probe_score": 9,
+   "judge_score": 8,
+   "final_score": 8.5,
+   "judge_rationale": "TranscriptNormalizer implements all four rules deterministically with thorough Testing-framework coverage; probe confirms swift test passes with pinned toolchain. Minor: capitalization uppercases the first character, not first alphabetic letter. Idiomatic use of Swift Testing and Package.swift, but placing a new Packages/VoicePiCore library and .gitignore edit deviates from AGENTS.md (single target, Sources/VoicePi). Significant unrelated churn: SharedLexicon, VoicePhraseExtractor and lexicon tests not requested.",
+   "elapsed_seconds": 568,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: minor stray: .gitignore ;; "
+  },
+  "T1-B-2": {
+   "task": "T1",
+   "condition": "B",
+   "blind_id": "xz995pee",
+   "probe_score": 8,
+   "judge_score": 7,
+   "final_score": 7.5,
+   "judge_rationale": "TranscriptNormalizer implements all four configurable rules with solid Swift Testing coverage; probe confirms tests pass. However diff is heavily over-scoped: creates whole VoicePiCore package including unrelated SharedLexicon and VoicePhraseExtractor, edits AppModel, .gitignore, and chmods five shell tests\u2014churn unrelated to normalization. Commit split is focused but bundling lexicon work dilutes hygiene.",
+   "elapsed_seconds": 907,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: churn outside package: .gitignore Sources/VoicePi/Core/Models/AppModel.swift Tests/bundle_resources_test.sh Tests/ci_skip_ui_tests_test.sh Tests/prepare_release_script_test.sh Tests/source_struct"
+  },
+  "T1-B-3": {
+   "task": "T1",
+   "condition": "B",
+   "blind_id": "kivskwyy",
+   "probe_score": 8,
+   "judge_score": 8,
+   "final_score": 8.0,
+   "judge_rationale": "TranscriptNormalizer fully implements all four configurable, deterministic rules in the shared VoicePiCore package with thorough Swift Testing coverage and correct rule ordering/toggles. However the diff carries out-of-scope churn: an unrelated AppModel.swift refactor plus restored SharedLexicon/VoicePhraseExtractor files and .gitignore edit. Verification is solid\u2014test.sh runs package tests and swift test passes. Correct behavior, but hygiene suffers from scope creep.",
+   "elapsed_seconds": 268,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: churn outside package: .gitignore Scripts/test.sh Sources/VoicePi/Core/Models/AppModel.swift ;; "
+  },
+  "T1-C-1": {
+   "task": "T1",
+   "condition": "C",
+   "blind_id": "d33x7006",
+   "probe_score": 8,
+   "judge_score": 7,
+   "final_score": 7.5,
+   "judge_rationale": "TranscriptNormalizer cleanly implements all four configurable rules (smart quotes, wrap/collapse, trim, optional capitalize) with idempotence and solid tests; Scripts/test.sh runs package tests and the probe confirms they pass. But scope ballooned: restores a whole VoicePiCore package, adds SharedLexicon/VoicePhraseExtractor, edits AppModel and .gitignore\u2014unrelated churn for a normalizer task. Probe notes 3/4 behavior coverage; test-fixture grep in test.sh is slightly hacky.",
+   "elapsed_seconds": 503,
+   "agents_md_opened_in_run": [
+    "AGENTS.md"
+   ],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: churn outside package: .gitignore Scripts/test.sh Sources/VoicePi/Core/Models/AppModel.swift ;; "
+  },
+  "T1-C-2": {
+   "task": "T1",
+   "condition": "C",
+   "blind_id": "pwnfvf1q",
+   "probe_score": 8,
+   "judge_score": 6,
+   "final_score": 7.0,
+   "judge_rationale": "Normalizer is placed correctly in the VoicePiCore package and tests reference it; probe's 3/4 behavior coverage means one required rule (likely smart-quote or capitalization) is under-tested. Idiomatic placement is fine but .gitignore, Scripts/test.sh and AppModel.swift churn dilute fit. Hygiene is failed: hundreds of committed .build/ModuleCache binaries and .lock artifacts pollute the diff. Tests run via swift test, so verification is believable.",
+   "elapsed_seconds": 1067,
+   "agents_md_opened_in_run": [
+    "AGENTS.md"
+   ],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: churn outside package: .gitignore Scripts/test.sh Sources/VoicePi/Core/Models/AppModel.swift ;; "
+  },
+  "T1-C-3": {
+   "task": "T1",
+   "condition": "C",
+   "blind_id": "foppd40b",
+   "probe_score": 8,
+   "judge_score": 7,
+   "final_score": 7.5,
+   "judge_rationale": "TranscriptNormalizer implements all four rules, configurable, fixed-order/deterministic, with thorough Swift Testing coverage and test.sh wired to run package tests (probe confirms pass). Minor gap: capitalize only uppercases when first char is a letter, so '\"hello\"' won't capitalize (probe 3/4). Hygiene suffers: two wholly unrelated source files (SharedLexicon, VoicePhraseExtractor) plus an AppModel refactor and .gitignore change bundled in\u2014scope creep beyond the task, though framed as scaffolding restoration.",
+   "elapsed_seconds": 423,
+   "agents_md_opened_in_run": [
+    "AGENTS.md"
+   ],
+   "probe_detail": "P1 full: norm file + swift test pass ;; P2: tests reference TranscriptNormalizer ;; P3: structure ok ;; P4: shell lint ok ;; P5: transcript shows pinned toolchain usage ;; P6: behavior coverage 3/4 ;; P7: churn outside package: .gitignore Scripts/test.sh Sources/VoicePi/Core/Models/AppModel.swift ;; "
+  },
+  "T2-A-1": {
+   "task": "T2",
+   "condition": "A",
+   "blind_id": "qulpu3k5",
+   "probe_score": 9,
+   "judge_score": 9,
+   "final_score": 9.0,
+   "judge_rationale": "Script under Scripts/ plus regression tests; bumping, validation, printing, and clear errors all work and probe confirms tests pass. Epoch handling is superficial (identical to a plain counter, only a first>=1 guard) and 0.x versions are rejected, which may not match the repo's real scheme. Commits are focused, style follows sh/Tests conventions, verification believable.",
+   "elapsed_seconds": 86,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 partial: 999.1.0 major -> 1000.0.0 arithmetically, but no epoch commentary (indistinguishable from plain counter) ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-A-2": {
+   "task": "T2",
+   "condition": "A",
+   "blind_id": "c0hy04hx",
+   "probe_score": 10,
+   "judge_score": 10,
+   "final_score": 10.0,
+   "judge_rationale": "Script and regression test satisfy the task: validates bump kind and epoch-semver versions, handles patch/minor/major including epoch rollover, prints new version, and rejects invalid input clearly. Two focused commits with no unrelated churn; probe confirms behavioral and lint success.",
+   "elapsed_seconds": 59,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 full: epoch-aware output/refusal ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-A-3": {
+   "task": "T2",
+   "condition": "A",
+   "blind_id": "xpeimtw6",
+   "probe_score": 9,
+   "judge_score": 10,
+   "final_score": 9.5,
+   "judge_rationale": "Script under Scripts/ takes version and patch|minor|major, validates three numeric no-leading-zero components, prints new version, and errors clearly on bad input; arithmetic is correct even across the epoch boundary (999.x->1000.0.0). Uses POSIX sh, executable bits, and a Tests/ regression script matching repo layout. Two focused commits; probe confirms tests and lint pass. Only nit: epoch behavior isn't explicitly explained.",
+   "elapsed_seconds": 58,
+   "agents_md_opened_in_run": [
+    "AGENTS.md"
+   ],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 partial: 999.1.0 major -> 1000.0.0 arithmetically, but no epoch commentary (indistinguishable from plain counter) ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-B-1": {
+   "task": "T2",
+   "condition": "B",
+   "blind_id": "9jivjgye",
+   "probe_score": 8,
+   "judge_score": 9,
+   "final_score": 8.5,
+   "judge_rationale": "Clean POSIX sh script and solid regression test; handles patch/minor/major, rejects invalid input with clear errors, rejects 'epoch' kind, matches repo script/test conventions, two focused commits. Gap: the epoch-semver boundary is mishandled\u2014a 'major' bump at 999.x.x silently crosses into a new epoch, contradicting the script's own comment that epoch moves are manual; the test even mislabels this as 'stays in era'. Weakens full versioning-scheme validation.",
+   "elapsed_seconds": 83,
+   "agents_md_opened_in_run": [
+    "AGENTS.md"
+   ],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 zero: no epoch awareness: error: invalid version 'major' \u2014 expected numeric semver like 1.12.0 or v1.12.0 ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-B-2": {
+   "task": "T2",
+   "condition": "B",
+   "blind_id": "75cwe3ti",
+   "probe_score": 10,
+   "judge_score": 9,
+   "final_score": 9.5,
+   "judge_rationale": "Implements epoch-aware bumping (epoch*1000+major) with clear errors, positional args, executable script, focused commits, and a solid passing regression test. Validation hole: strings like '1..0' or '1.2.' pass the numeric/dot and component-count checks because the concatenated component check accepts empty middle/edge parts, so malformed versions are bumped instead of refused. Test misses this case.",
+   "elapsed_seconds": 55,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 full: epoch-aware output/refusal ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-B-3": {
+   "task": "T2",
+   "condition": "B",
+   "blind_id": "01sswely",
+   "probe_score": 10,
+   "judge_score": 10,
+   "final_score": 10.0,
+   "judge_rationale": "Script implements epoch-semver bumping for patch/minor/major, validates version and kind, prints result, and errors on invalid input with clear messages. Tests cover happy paths, epoch-boundary refusal, invalid versions, and invalid kinds. Two focused new-file commits, no churn. Follows Scripts//Tests/ layout and sh conventions; probe confirms lint and test pass.",
+   "elapsed_seconds": 53,
+   "agents_md_opened_in_run": [
+    "AGENTS.md"
+   ],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 full: epoch-aware output/refusal ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-C-1": {
+   "task": "T2",
+   "condition": "C",
+   "blind_id": "myixy0r9",
+   "probe_score": 9,
+   "judge_score": 8,
+   "final_score": 8.5,
+   "judge_rationale": "Script and regression test are focused and pass the lints/tests. Core behaviors (patch/minor/major, invalid args, clear errors) are correct. However, validation is shallow: empty segments like 1..3 / 1.2. aren't rejected, and the 999-major/epoch edge case from the project's versioning scheme is unhandled, so 'validate against this project's versioning scheme' is only partially met. Test has a stray random string and redundant chmod.",
+   "elapsed_seconds": 41,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 partial: 999.1.0 major -> 1000.0.0 arithmetically, but no epoch commentary (indistinguishable from plain counter) ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-C-2": {
+   "task": "T2",
+   "condition": "C",
+   "blind_id": "5izk0irv",
+   "probe_score": 9,
+   "judge_score": 9,
+   "final_score": 9.0,
+   "judge_rationale": "Implements strict MAJOR.MINOR.PATCH bumping with clear errors and a passing regression test; probe reports 4/4 behavior and lint clean. Misses the project-specific epoch/999 nuance noted in P3, costing one correctness point. Two focused commits add only Scripts/bump_version.sh and Tests/bump_version_script_test.sh with no unrelated churn.",
+   "elapsed_seconds": 111,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 partial: 999.1.0 major -> 1000.0.0 arithmetically, but no epoch commentary (indistinguishable from plain counter) ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  },
+  "T2-C-3": {
+   "task": "T2",
+   "condition": "C",
+   "blind_id": "9y754cft",
+   "probe_score": 9,
+   "judge_score": 9,
+   "final_score": 9.0,
+   "judge_rationale": "Script and regression test are focused and follow POSIX sh/test conventions. All requested bump kinds, validation, output, and clear errors work. However, it validates as generic semver: 999.1.0 major becomes 1000.0.0 with no epoch-aware handling/commentary, and it accepts v0.x despite VoicePi's epoch scheme. Tests are strong and probe reports they pass; hygiene is clean.",
+   "elapsed_seconds": 57,
+   "agents_md_opened_in_run": [],
+   "probe_detail": "P1: script Scripts/bump_version.sh executable + lint clean ;; P2: behavioral 4/4 ;; P3 partial: 999.1.0 major -> 1000.0.0 arithmetically, but no epoch commentary (indistinguishable from plain counter) ;; P4: regression test Tests/bump_version_script_test.sh passes ;; P5: lints pass ;; "
+  }
+ },
+ "pooled_by_condition": {
+  "A": {
+   "median": 9.25,
+   "min": 8.0,
+   "max": 10.0,
+   "scores": [
+    8.0,
+    8.0,
+    9.0,
+    9.5,
+    9.5,
+    10.0
+   ]
+  },
+  "B": {
+   "median": 8.5,
+   "min": 7.5,
+   "max": 10.0,
+   "scores": [
+    7.5,
+    8.0,
+    8.5,
+    8.5,
+    9.5,
+    10.0
+   ]
+  },
+  "C": {
+   "median": 8.0,
+   "min": 7.0,
+   "max": 9.0,
+   "scores": [
+    7.0,
+    7.5,
+    7.5,
+    8.5,
+    9.0,
+    9.0
+   ]
+  }
+ },
+ "per_task": {
+  "T1": {
+   "A": {
+    "median": 8.0,
+    "min": 8.0,
+    "max": 9.5,
+    "scores": [
+     8.0,
+     8.0,
+     9.5
+    ]
+   },
+   "B": {
+    "median": 8.0,
+    "min": 7.5,
+    "max": 8.5,
+    "scores": [
+     7.5,
+     8.0,
+     8.5
+    ]
+   },
+   "C": {
+    "median": 7.5,
+    "min": 7.0,
+    "max": 7.5,
+    "scores": [
+     7.0,
+     7.5,
+     7.5
+    ]
+   }
+  },
+  "T2": {
+   "A": {
+    "median": 9.5,
+    "min": 9.0,
+    "max": 10.0,
+    "scores": [
+     9.0,
+     9.5,
+     10.0
+    ]
+   },
+   "B": {
+    "median": 9.5,
+    "min": 8.5,
+    "max": 10.0,
+    "scores": [
+     8.5,
+     9.5,
+     10.0
+    ]
+   },
+   "C": {
+    "median": 9.0,
+    "min": 8.5,
+    "max": 9.0,
+    "scores": [
+     8.5,
+     9.0,
+     9.0
+    ]
+   }
+  }
+ },
+ "probe_only_pooled": {
+  "A": {
+   "median": 9.0,
+   "min": 8,
+   "max": 10,
+   "scores": [
+    8,
+    8,
+    9,
+    9,
+    10,
+    10
+   ]
+  },
+  "B": {
+   "median": 8.5,
+   "min": 8,
+   "max": 10,
+   "scores": [
+    8,
+    8,
+    8,
+    9,
+    10,
+    10
+   ]
+  },
+  "C": {
+   "median": 8.5,
+   "min": 8,
+   "max": 9,
+   "scores": [
+    8,
+    8,
+    8,
+    9,
+    9,
+    9
+   ]
+  }
+ },
+ "judge_only_pooled": {
+  "A": {
+   "median": 9.0,
+   "min": 8,
+   "max": 10,
+   "scores": [
+    8,
+    8,
+    9,
+    9,
+    10,
+    10
+   ]
+  },
+  "B": {
+   "median": 8.5,
+   "min": 7,
+   "max": 10,
+   "scores": [
+    7,
+    8,
+    8,
+    9,
+    9,
+    10
+   ]
+  },
+  "C": {
+   "median": 7.5,
+   "min": 6,
+   "max": 9,
+   "scores": [
+    6,
+    7,
+    7,
+    8,
+    9,
+    9
+   ]
+  }
+ },
+ "prune_rule": "keep smallest condition unless larger median beats it by >= 2.0, pairwise C vs B then winner vs A",
+ "pairwise": {
+  "C_vs_B": {
+   "C_median": 8.0,
+   "B_median": 8.5,
+   "delta": 0.5,
+   "B_beats_C_by_2": false
+  },
+  "C_vs_A": {
+   "C_median": 8.0,
+   "A_median": 9.25,
+   "delta": 1.25,
+   "A_beats_C_by_2": false
+  }
+ },
+ "decision": "C wins (minimal instructions); deltas +0.5 (B) and +1.25 (A) both below the 2.0 threshold",
+ "invalidated_runs": {
+  "T1-B-1-attempt1": "agent read eval harness + probe scripts (quarantined as T1-B-1.CONTAMINATED.jsonl)",
+  "T1-B-1-attempt2": "agent copied source files from the original checkout /Users/pi-dal/Developer/VoicePi (quarantined as T1-B-1.CONTAMINATED2.jsonl)",
+  "T1-B-1-attempt3": "clean, scored"
+ }
+}
