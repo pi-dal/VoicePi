@@ -1,0 +1,218 @@
+name: VoicePiKeyboard
+
+options:
+  bundleIdPrefix: com.pidal
+  deploymentTarget:
+    iOS: "18.0"
+  defaultConfig: Debug
+  createIntermediateGroups: true
+
+packages:
+  VoicePiCore:
+    path: ../../Packages/VoicePiCore
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "1.13.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: false
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: true
+    ENABLE_PREVIEWS: true
+
+targets:
+  VoicePiApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VoicePiApp/Sources
+      - path: VoicePiApp/Assets.xcassets
+        buildPhase: resources
+      - path: SharedUI
+      - path: SharedLiveActivity
+    dependencies:
+      - package: VoicePiCore
+      - target: VoicePiKeyboardExtension
+        embed: true
+        codeSign: true
+      - target: VoicePiLiveActivityExtension
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pidal.voicepi
+        PRODUCT_NAME: VoicePiApp
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: VoicePiApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: VoicePiApp/VoicePiApp.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        SUPPORTS_LIVE_ACTIVITIES: true
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+    info:
+      path: VoicePiApp/Info.plist
+      properties:
+        CFBundleDisplayName: VoicePi
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+        UIBackgroundModes:
+          - audio
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        NSMicrophoneUsageDescription: "VoicePi uses the microphone to power background warm voice sessions and zero-hop dictation from the VoicePi keyboard."
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.pidal.voicepi
+            CFBundleURLSchemes:
+              - voicepi
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+
+  VoicePiKeyboardExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VoicePiKeyboardExtension/Sources
+      - path: SharedUI
+      - path: VoicePiKeyboardExtension/Resources
+        optional: true
+        buildPhase: resources
+    dependencies:
+      - package: VoicePiCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pidal.voicepi.VoicePiKeyboardExtension
+        PRODUCT_NAME: VoicePiKeyboardExtension
+        INFOPLIST_FILE: VoicePiKeyboardExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: VoicePiKeyboardExtension/VoicePiKeyboardExtension.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+    info:
+      path: VoicePiKeyboardExtension/Info.plist
+      properties:
+        CFBundleDisplayName: VoicePi
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: mul
+            RequestsOpenAccess: true
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).KeyboardViewController"
+
+  VoicePiLiveActivityExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VoicePiLiveActivityExtension/Sources
+      - path: SharedUI
+      - path: SharedLiveActivity
+    dependencies:
+      - package: VoicePiCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pidal.voicepi.VoicePiLiveActivityExtension
+        PRODUCT_NAME: VoicePiLiveActivityExtension
+        INFOPLIST_FILE: VoicePiLiveActivityExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: VoicePiLiveActivityExtension/VoicePiLiveActivityExtension.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+    info:
+      path: VoicePiLiveActivityExtension/Info.plist
+      properties:
+        CFBundleDisplayName: VoicePi Live
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  VoicePiAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VoicePiAppTests
+    dependencies:
+      - target: VoicePiApp
+      - package: VoicePiCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pidal.voicepi.tests
+        PRODUCT_NAME: VoicePiAppTests
+        INFOPLIST_FILE: VoicePiAppTests/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+    info:
+      path: VoicePiAppTests/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+
+schemes:
+  VoicePiApp:
+    build:
+      targets:
+        VoicePiApp: all
+        VoicePiKeyboardExtension: all
+        VoicePiLiveActivityExtension: all
+        VoicePiAppTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - VoicePiAppTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+
+  VoicePiKeyboardExtension:
+    build:
+      targets:
+        VoicePiKeyboardExtension: all
+        VoicePiApp: [run, archive]
+    run:
+      config: Debug
+    archive:
+      config: Release
+
+  VoicePiLiveActivityExtension:
+    build:
+      targets:
+        VoicePiLiveActivityExtension: all
+        VoicePiApp: [run, archive]
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -6,28 +6,41 @@ usage() {
   cat <<'EOF'
 Usage: Scripts/verify-voicepi-entitlements.sh --ipa <path>
 
-Verify that an IPA (e.g. Impactor-signed) preserves App Group entitlements
-for both the main app and the keyboard extension.
+Verify that a signed IPA preserves App Group entitlements (group.com.pidal.voicepi.shared)
+across all 3 VoicePi iOS bundles:
+  - VoicePiApp.app
+  - VoicePiKeyboardExtension.appex
+  - VoicePiLiveActivityExtension.appex
 
-This script does NOT resign anything — it only reports what entitlements
-are actually present in the IPA. Use it to decide whether your current
-installation method (Impactor, sideload, etc.) is compatible with the
-host app + keyboard extension shared-config architecture.
+This script does NOT resign anything — it only inspects the signed IPA payload
+and reports whether the distribution path supports shared config, IPC, lexicon,
+and Live Activity coordination.
 
-Exit code:
-  0 — both app and extension have group.com.voicepi.shared
-  1 — one or both are missing the App Group
-  2 — usage / file-not-found error
-
+Exit codes:
+  0 — all 3 bundles have group.com.pidal.voicepi.shared
+  1 — one or more bundles are missing the App Group entitlement
+  2 — usage, missing IPA, or missing bundle in IPA Payload
 EOF
 }
 
 IPA_PATH=""
 
+require_arg() {
+  local flag="$1"
+  local remaining="$2"
+  local value="${3:-}"
+  if [[ "$remaining" -lt 2 || -z "$value" ]]; then
+    echo "ERROR: $flag requires a value." >&2
+    usage >&2
+    exit 2
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ipa)
-      IPA_PATH="${2:-}"; shift 2 ;;
+      require_arg "$1" "$#" "${2:-}"
+      IPA_PATH="$2"; shift 2 ;;
     --help|-h)
       usage; exit 0 ;;
     *)
@@ -46,8 +59,6 @@ if [[ ! -f "$IPA_PATH" ]]; then
   exit 2
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORK_DIR="$(mktemp -d /tmp/voicepi-entitlement-check.XXXXXX)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -58,22 +69,28 @@ echo "==> Unpacking $IPA_PATH"
 unzip -qo "$IPA_PATH" -d "$WORK_DIR"
 
 APP_PATH="$WORK_DIR/Payload/VoicePiApp.app"
-APPEX_PATH="$APP_PATH/PlugIns/VoicePiKeyboardExtension.appex"
+KEYBOARD_APPEX_PATH="$APP_PATH/PlugIns/VoicePiKeyboardExtension.appex"
+LIVE_ACTIVITY_APPEX_PATH="$APP_PATH/PlugIns/VoicePiLiveActivityExtension.appex"
 
 if [[ ! -d "$APP_PATH" ]]; then
   echo "ERROR: VoicePiApp.app not found in IPA Payload" >&2
   exit 2
 fi
 
-if [[ ! -d "$APPEX_PATH" ]]; then
-  echo "ERROR: VoicePiKeyboardExtension.appex not found in IPA" >&2
+if [[ ! -d "$KEYBOARD_APPEX_PATH" ]]; then
+  echo "ERROR: VoicePiKeyboardExtension.appex not found in IPA Payload" >&2
+  exit 2
+fi
+
+if [[ ! -d "$LIVE_ACTIVITY_APPEX_PATH" ]]; then
+  echo "ERROR: VoicePiLiveActivityExtension.appex not found in IPA Payload" >&2
   exit 2
 fi
 
 # ---------------------------------------------------------------------------
-# Verify
+# Verify all 3 bundles
 # ---------------------------------------------------------------------------
-APP_GROUP="group.com.voicepi.shared"
+APP_GROUP="group.com.pidal.voicepi.shared"
 
 check_entitlement() {
   local target="$1"
@@ -83,30 +100,33 @@ check_entitlement() {
   echo "=== $label ==="
   echo "  Path: $target"
 
-  if ! ENTITLEMENTS=$(codesign -d --entitlements :- "$target" 2>/dev/null); then
+  local entitlements
+  if ! entitlements=$(codesign -d --entitlements :- "$target" 2>/dev/null); then
     echo "  FAILED to read entitlements (binary may not be signed)"
     return 1
   fi
 
-  if echo "$ENTITLEMENTS" | grep -q "$APP_GROUP"; then
+  if echo "$entitlements" | grep -q "$APP_GROUP"; then
     echo "  App Group present: $APP_GROUP"
     echo ""
-    echo "$ENTITLEMENTS" | grep -A3 "application-groups" | sed 's/^/  /'
+    echo "$entitlements" | grep -A3 "application-groups" | sed 's/^/  /'
     return 0
   else
     echo "  App Group MISSING: $APP_GROUP"
     echo ""
     echo "  Full entitlements:"
-    echo "$ENTITLEMENTS" | sed 's/^/  /'
+    echo "$entitlements" | sed 's/^/  /'
     return 1
   fi
 }
 
 APP_OK=true
-APPEX_OK=true
+KEYBOARD_OK=true
+LIVE_ACTIVITY_OK=true
 
 check_entitlement "$APP_PATH" "VoicePiApp.app" || APP_OK=false
-check_entitlement "$APPEX_PATH" "VoicePiKeyboardExtension.appex" || APPEX_OK=false
+check_entitlement "$KEYBOARD_APPEX_PATH" "VoicePiKeyboardExtension.appex" || KEYBOARD_OK=false
+check_entitlement "$LIVE_ACTIVITY_APPEX_PATH" "VoicePiLiveActivityExtension.appex" || LIVE_ACTIVITY_OK=false
 
 # ---------------------------------------------------------------------------
 # Verdict
@@ -117,39 +137,31 @@ echo "VERDICT"
 echo "============================================"
 echo ""
 
-if $APP_OK && $APPEX_OK; then
-  echo "BOTH app and keyboard extension have $APP_GROUP"
+if $APP_OK && $KEYBOARD_OK && $LIVE_ACTIVITY_OK; then
+  echo "ALL 3 bundles have $APP_GROUP:"
+  echo "  - VoicePiApp.app"
+  echo "  - VoicePiKeyboardExtension.appex"
+  echo "  - VoicePiLiveActivityExtension.appex"
   echo ""
-  echo "Impactor preserved App Group entitlements. This installation"
-  echo "method IS compatible with the shared-config architecture."
-  echo ""
-  echo "Next step: the keyboard extension should be able to read API keys"
-  echo "configured in the Host App. Test on device to confirm."
+  echo "This IPA is compatible with VoicePi's shared-config, Darwin IPC, and Live Activity architecture."
   exit 0
 else
-  echo "ONE OR BOTH targets are missing $APP_GROUP"
+  echo "ONE OR MORE bundles are missing $APP_GROUP:"
   echo ""
-  if ! $APPEX_OK; then
-    echo "  - Keyboard extension lacks App Group -- it CANNOT read shared config."
-  fi
   if ! $APP_OK; then
-    echo "  - Main app lacks App Group -- it CANNOT write shared config."
+    echo "  - VoicePiApp.app lacks App Group (cannot write shared config or IPC snapshots)."
+  fi
+  if ! $KEYBOARD_OK; then
+    echo "  - VoicePiKeyboardExtension.appex lacks App Group (cannot read shared config, lexicon, or IPC)."
+  fi
+  if ! $LIVE_ACTIVITY_OK; then
+    echo "  - VoicePiLiveActivityExtension.appex lacks App Group (ControlWidget / Live Activity cannot sync session state)."
   fi
   echo ""
-  echo "This distribution path cannot support shared-config keyboard runtime."
-  echo ""
-  echo "The host app + keyboard extension architecture requires App Group"
-  echo "entitlements to share API keys and configuration. Use a signing or"
-  echo "installation method that preserves App Group entitlements for both"
-  echo "the main app and the keyboard extension."
-  echo ""
-  echo "App Groups depend on program membership and must be registered in"
-  echo "Certificates, Identifiers & Profiles:"
-  echo "  https://developer.apple.com/help/account/reference/supported-capabilities-ios"
-  echo "  https://developer.apple.com/help/account/manage-identifiers/enable-app-capabilities"
-  echo ""
-  echo "If you try an Xcode-managed development install, verify again with"
-  echo "this script or inspect with codesign -d --entitlements :- to confirm"
-  echo "the App Group entitlement is actually present before relying on it."
+  echo "Use Scripts/build-voicepi-ios-signed-ipa.sh (--export-method development|app-store-connect)"
+  echo "or Xcode automatic signing with App Groups enabled for all 3 bundle IDs:"
+  echo "  - com.pidal.voicepi"
+  echo "  - com.pidal.voicepi.VoicePiKeyboardExtension"
+  echo "  - com.pidal.voicepi.VoicePiLiveActivityExtension"
   exit 1
 fi

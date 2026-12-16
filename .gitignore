@@ -8,7 +8,8 @@ DerivedData/
 *.dSYM.zip
 
 # Swift Package Manager
-Packages/
+Packages/*/.build/
+Packages/*/.swiftpm/
 .swiftpm/
 
 # Xcode
@@ -21,6 +22,7 @@ xcuserdata/
 # Distribution
 dist/
 *.ipa
+ios/*/build-artifacts/
 site/dist/
 site/node_modules/
 
@@ -36,6 +38,7 @@ site/node_modules/
 .zed/
 .claude/
 .codex/
+.artideck/
 node_modules/
 !.vscode/extensions.json
 !.vscode/settings.json
