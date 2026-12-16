@@ -156,7 +156,7 @@ struct HistoryDocument: Codable, Equatable {
     var entries: [HistoryEntry] = []
 }
 
-protocol HistoryStoring {
+protocol HistoryStoring: Sendable {
     func loadHistory() throws -> HistoryDocument
     func saveHistory(_ document: HistoryDocument) throws
     func appendEntry(text: String, recordingDurationMilliseconds: Int) throws
@@ -215,7 +215,7 @@ private struct HistoryJSONLRecord: Codable {
     }
 }
 
-final class HistoryStore: HistoryStoring {
+final class HistoryStore: HistoryStoring, @unchecked Sendable {
     static let maximumEntryCount = 200
 
     private enum StorageMode {

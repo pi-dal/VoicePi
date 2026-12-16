@@ -115,6 +115,7 @@ vi.stubGlobal("document", {
   },
   documentElement: {
     style: {
+      cssText: "",
       setProperty: vi.fn(),
       removeProperty: vi.fn(),
     } as unknown as CSSStyleDeclaration,

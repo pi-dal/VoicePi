@@ -22,6 +22,44 @@ case "$TAG_NAME_VALUE" in
     ;;
 esac
 
+# Epoch-semver validation: VoicePi versions are {epoch * 1000 + major}.minor.patch,
+# so a release version must be exactly three numeric components without leading zeros.
+case "$VERSION_VALUE" in
+  *[!0-9.]*|""|.|*..*)
+    echo "error: invalid version '$VERSION_VALUE' — expected numeric semver like 1.2.3" >&2
+    exit 1
+    ;;
+esac
+
+OLD_IFS=$IFS
+IFS=.
+set -- $VERSION_VALUE
+IFS=$OLD_IFS
+
+if [ $# -ne 3 ]; then
+  echo "error: invalid version '$VERSION_VALUE' — epoch semver requires exactly three numeric components" >&2
+  exit 1
+fi
+
+for component in "$1" "$2" "$3"; do
+  case "$component" in
+    ""|*[!0-9]*)
+      echo "error: invalid version '$VERSION_VALUE' — components must be non-negative integers" >&2
+      exit 1
+      ;;
+    0[0-9]*)
+      echo "error: invalid version '$VERSION_VALUE' — components must not have leading zeros" >&2
+      exit 1
+      ;;
+  esac
+done
+
+# Crossing into a new epoch (v999.x.x -> v1000.0.0) is a deliberate product-era decision,
+# never an automatic consequence of a routine major bump.
+if [ "$1" -ge 1000 ] && [ $(( $1 % 1000 )) -eq 0 ] && [ "$2" -eq 0 ] && [ "$3" -eq 0 ]; then
+  echo "warning: version v$VERSION_VALUE marks a new epoch (product era); confirm this is intentional" >&2
+fi
+
 APP_NAME_VALUE="${APP_NAME:-VoicePi}"
 ASSET_PATH_VALUE="${ASSET_PATH:-dist/release/${APP_NAME_VALUE}-${VERSION_VALUE}.zip}"
 ASSET_NAME_VALUE="${ASSET_NAME:-$(basename "$ASSET_PATH_VALUE")}"

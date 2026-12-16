@@ -8,7 +8,15 @@ trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 mkdir -p "$TMP_DIR/Scripts" "$TMP_DIR/Tests" "$TMP_DIR/bin"
 
 cp "$ROOT_DIR/Scripts/test.sh" "$TMP_DIR/Scripts/test.sh"
+cp "$ROOT_DIR/Scripts/check_source_structure.sh" "$TMP_DIR/Scripts/check_source_structure.sh"
+cp "$ROOT_DIR/Scripts/check_shell_scripts.sh" "$TMP_DIR/Scripts/check_shell_scripts.sh"
 chmod +x "$TMP_DIR/Scripts/test.sh"
+
+mkdir -p \
+  "$TMP_DIR/Sources/VoicePi/Core" \
+  "$TMP_DIR/Sources/VoicePi/AppIcon.appiconset" \
+  "$TMP_DIR/Sources/VoicePi/PromptLibrary"
+touch "$TMP_DIR/Sources/VoicePi/Info.plist"
 
 cat > "$TMP_DIR/Package.swift" <<'EOF'
 // test fixture
