@@ -76,6 +76,34 @@ struct RealtimeASRSessionCoordinatorTests {
     }
 
     @Test
+    func lateFrameArrivingWhileStoppingDoesNotDegradeOrEraseTranscript() async throws {
+        let client = StreamingClientStub()
+        client.suspendAwaitFinal = true
+        client.rejectSendAfterFinish = true
+        let coordinator = RealtimeASRSessionCoordinator(clientFactory: { _ in client })
+        let sink = CallbackSink()
+
+        try await coordinator.start(
+            configuration: .fixtureAliyunRealtime(),
+            backend: .remoteAliyunASR,
+            language: .english,
+            callbacks: sink.callbacks
+        )
+        await waitUntilStreamingReady(coordinator)
+
+        let stopTask = Task {
+            try await coordinator.stopAndResolveFinal()
+        }
+        await waitUntilFinishCalled(client)
+        await coordinator.handleCapturedFrame(Data([9, 8, 7]))
+        client.resumeAwaitFinal(.success("preserved transcript"))
+
+        let final = try await stopTask.value
+        #expect(final == "preserved transcript")
+        #expect(sink.errorsSnapshot().isEmpty)
+    }
+
+    @Test
     func connectFailureAfterCaptureBeginsDegradesToBatchFallbackWithoutTerminalError() async throws {
         let client = StreamingClientStub()
         client.suspendConnect = true
@@ -157,6 +185,15 @@ struct RealtimeASRSessionCoordinatorTests {
     private func waitUntilConnectSuspended(_ client: StreamingClientStub) async {
         for _ in 0..<50 {
             if client.isConnectSuspended {
+                return
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    private func waitUntilFinishCalled(_ client: StreamingClientStub) async {
+        for _ in 0..<50 {
+            if client.finishCalls > 0 {
                 return
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -261,8 +298,11 @@ private final class StreamingClientStub: RemoteASRStreamingClient, @unchecked Se
     var sendError: Error?
     var finishError: Error?
     var suspendConnect = false
+    var suspendAwaitFinal = false
+    var rejectSendAfterFinish = false
 
     private var connectContinuation: CheckedContinuation<Void, Error>?
+    private var awaitFinalContinuation: CheckedContinuation<String, Error>?
 
     private let streamContinuation: AsyncStream<RemoteASRStreamEvent>.Continuation
     let events: AsyncStream<RemoteASRStreamEvent>
@@ -305,6 +345,9 @@ private final class StreamingClientStub: RemoteASRStreamingClient, @unchecked Se
     }
 
     func sendPCM16LEFrame(_ frame: Data) async throws {
+        if rejectSendAfterFinish && finishCalls > 0 {
+            throw RemoteASRStreamingError.protocolError("invalidState")
+        }
         if let sendError {
             throw sendError
         }
@@ -319,6 +362,11 @@ private final class StreamingClientStub: RemoteASRStreamingClient, @unchecked Se
     }
 
     func awaitFinalResult(timeoutSeconds: Double) async throws -> String {
+        if suspendAwaitFinal {
+            return try await withCheckedThrowingContinuation { continuation in
+                awaitFinalContinuation = continuation
+            }
+        }
         switch awaitFinalResultValue {
         case .success(let value):
             return value
@@ -327,10 +375,23 @@ private final class StreamingClientStub: RemoteASRStreamingClient, @unchecked Se
         }
     }
 
+    func resumeAwaitFinal(_ result: Result<String, Error>) {
+        let continuation = awaitFinalContinuation
+        awaitFinalContinuation = nil
+        switch result {
+        case .success(let text):
+            continuation?.resume(returning: text)
+        case .failure(let error):
+            continuation?.resume(throwing: error)
+        }
+    }
+
     func close() async {
         closeCalls += 1
         connectContinuation?.resume(throwing: RemoteASRStreamingError.cancelled)
         connectContinuation = nil
+        awaitFinalContinuation?.resume(throwing: RemoteASRStreamingError.cancelled)
+        awaitFinalContinuation = nil
     }
 
     func resumeConnectSuccess() {

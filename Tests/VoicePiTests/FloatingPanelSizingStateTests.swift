@@ -68,4 +68,34 @@ struct FloatingPanelSizingStateTests {
 
         #expect(refining.width > FloatingPanelSupport.compactBannerWidth)
     }
+
+    @Test
+    func preMeasuredTextWidthMatchesDefaultBannerCalculationAndShortCircuitsAtMax() {
+        let sample = "Pre-measured transcript width matches direct measurement"
+        let measured = FloatingPanelSupport.measuredTranscriptWidth(for: sample)
+        let direct = FloatingPanelSupport.bannerPreferredWidth(for: .recording, transcript: sample)
+        let reused = FloatingPanelSupport.bannerPreferredWidth(
+            for: .recording,
+            transcript: sample,
+            measuredTextWidth: measured
+        )
+        #expect(direct == reused)
+
+        var state = FloatingPanelSizingState()
+        let maxed = state.preferredSize(
+            for: .recording,
+            transcript: sample,
+            sourcePreview: nil,
+            measuredTextWidth: FloatingPanelSupport.maximumBannerWidth
+        )
+        #expect(maxed.width == FloatingPanelSupport.maximumBannerWidth)
+
+        let followUp = state.preferredSize(
+            for: .recording,
+            transcript: "tiny",
+            sourcePreview: nil,
+            measuredTextWidth: 10
+        )
+        #expect(followUp.width == FloatingPanelSupport.maximumBannerWidth)
+    }
 }

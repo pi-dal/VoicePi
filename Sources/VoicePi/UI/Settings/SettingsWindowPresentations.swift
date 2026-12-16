@@ -240,30 +240,46 @@ enum HistoryListDateFilter: Int, CaseIterable, Equatable {
         }
     }
 
-    func includes(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+    func cutoffBounds(now: Date, calendar: Calendar) -> (start: Date, end: Date)? {
         switch self {
         case .allDates:
-            return true
+            return nil
         case .today:
-            return calendar.isDate(date, inSameDayAs: now)
+            let start = calendar.startOfDay(for: now)
+            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? now
+            return (start, end)
         case .last7Days:
             guard let start = calendar.date(
                 byAdding: .day,
                 value: -6,
                 to: calendar.startOfDay(for: now)
             ) else {
-                return true
+                return nil
             }
-            return date >= start && date <= now
+            return (start, now)
         case .last30Days:
             guard let start = calendar.date(
                 byAdding: .day,
                 value: -29,
                 to: calendar.startOfDay(for: now)
             ) else {
-                return true
+                return nil
             }
-            return date >= start && date <= now
+            return (start, now)
+        }
+    }
+
+    func includes(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+        guard let bounds = cutoffBounds(now: now, calendar: calendar) else {
+            return true
+        }
+        switch self {
+        case .allDates:
+            return true
+        case .today:
+            return date >= bounds.start && date < bounds.end
+        case .last7Days, .last30Days:
+            return date >= bounds.start && date <= bounds.end
         }
     }
 }

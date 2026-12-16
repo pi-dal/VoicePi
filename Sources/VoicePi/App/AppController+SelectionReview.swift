@@ -37,20 +37,14 @@ extension AppController {
         return normalizedText
     }
 
-    func hasConfirmedSelectionForRewrite() -> Bool {
-        let snapshot = editableTextTargetInspector.currentSnapshot()
-        return rewriteSelectionAnchor(
-            from: snapshot,
-            sourceApplicationBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        ) != nil
-    }
-
-    func beginSelectionRewriteFromCurrentSelection() {
+    func beginSelectionRewriteFromCurrentSelection(
+        preCapturedSnapshot: EditableTextTargetSnapshot? = nil
+    ) {
         guard !isProcessingRelease else { return }
         selectionRegenerateHintController.hide()
 
         let sourceApplicationBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let snapshot = editableTextTargetInspector.currentSnapshot()
+        let snapshot = preCapturedSnapshot ?? editableTextTargetInspector.currentSnapshot(scope: .selectionCapture)
         guard let selectionAnchor = rewriteSelectionAnchor(
             from: snapshot,
             sourceApplicationBundleID: sourceApplicationBundleID
@@ -132,6 +126,14 @@ extension AppController {
             guard !Task.isCancelled else { return }
             await learningCoordinator.startTracking(session)
             while !Task.isCancelled, await learningCoordinator.isTracking {
+                if let expectedSourceApp = session.sourceApplication,
+                   let frontmostApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                   frontmostApp != expectedSourceApp {
+                    self.selectionRegenerateHintController.hide()
+                    try? await Task.sleep(for: loopPolicy.idlePollingInterval)
+                    continue
+                }
+
                 let snapshot = inspector.currentSnapshot()
                 self.refreshSelectionRegenerateHint(from: snapshot)
 
@@ -140,12 +142,12 @@ extension AppController {
                     now: Date()
                 ) {
                     let queued = self.model.enqueueDictionarySuggestion(suggestion)
-                    self.statusBarController?.refreshAll()
                     guard queued else {
                         try? await Task.sleep(for: loopPolicy.suggestionCooldownInterval)
                         continue
                     }
 
+                    self.statusBarController?.refreshAll()
                     self.dictionarySuggestionToastController.show(
                         payload: DictionarySuggestionToastPayload(
                             sessionID: session.id,
@@ -161,10 +163,16 @@ extension AppController {
                 try? await Task.sleep(for: loopPolicy.idlePollingInterval)
             }
 
+            guard !Task.isCancelled else {
+                await learningCoordinator.cancelTracking(sessionID: session.id)
+                return
+            }
+
             let finalSuggestions = await learningCoordinator.finishTracking(
-                inspector.currentSnapshot(),
+                inspector.currentSnapshot(scope: [.textValue, .selectedText]),
                 now: Date()
             )
+            guard !Task.isCancelled else { return }
             self.captureDictionarySuggestions(finalSuggestions, sessionID: session.id)
             guard self.postInjectionLearningRunRegistry.finish(session.id) else { return }
             self.postInjectionLearningTask = nil
@@ -178,15 +186,9 @@ extension AppController {
     ) {
         guard !suggestions.isEmpty else { return }
 
-        var queuedSuggestions: [DictionarySuggestion] = []
-        for suggestion in suggestions {
-            if model.enqueueDictionarySuggestion(suggestion) {
-                queuedSuggestions.append(suggestion)
-            }
-        }
-
-        statusBarController?.refreshAll()
+        let queuedSuggestions = model.enqueueDictionarySuggestions(suggestions)
         guard let latestSuggestion = queuedSuggestions.last else { return }
+        statusBarController?.refreshAll()
 
         let summaryText: String
         if queuedSuggestions.count == 1 {
@@ -351,7 +353,7 @@ extension AppController {
         selectionRegenerateHintController.hide()
         guard !isProcessingRelease else { return }
 
-        let snapshot = editableTextTargetInspector.currentSnapshot()
+        let snapshot = editableTextTargetInspector.currentSnapshot(scope: .withoutBounds)
         guard let recentSession = recentInsertionRewriteCoordinator.matchingSession(
             for: snapshot,
             now: Date()
@@ -396,7 +398,12 @@ extension AppController {
             throw ResultReviewInsertionError.sourceApplicationActivationFailed
         }
 
-        try await Task.sleep(for: .milliseconds(120))
+        for _ in 0..<8 {
+            if sourceApplication.isActive {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
     }
 
     func restoreAndValidateResultReviewSelection(
@@ -408,7 +415,7 @@ extension AppController {
             throw ResultReviewInsertionError.selectionChanged
         }
 
-        let currentSnapshot = editableTextTargetInspector.currentSnapshot()
+        let currentSnapshot = editableTextTargetInspector.currentSnapshot(scope: [.selectedText, .settableSelectedTextRange])
         if selectionMatchesAnchor(currentSnapshot, selectionAnchor: selectionAnchor) {
             return
         }
@@ -424,7 +431,7 @@ extension AppController {
             throw ResultReviewInsertionError.selectionChanged
         }
 
-        let restoredSnapshot = editableTextTargetInspector.currentSnapshot()
+        let restoredSnapshot = editableTextTargetInspector.currentSnapshot(scope: .selectionCapture)
         guard selectionMatchesAnchor(restoredSnapshot, selectionAnchor: selectionAnchor) else {
             throw ResultReviewInsertionError.selectionChanged
         }

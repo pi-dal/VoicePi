@@ -11,7 +11,7 @@ extension StatusBarController: SettingsWindowControllerDelegate {
         didSave configuration: LLMConfiguration
     ) {
         refreshLLMMenuState()
-        refreshStatusSummary()
+        needsStatusSummaryRefresh = true
         delegate?.statusBarController(self, didSave: configuration)
     }
 
@@ -20,64 +20,93 @@ extension StatusBarController: SettingsWindowControllerDelegate {
         didUpdateActivationShortcut shortcut: ActivationShortcut
     ) {
         shortcutMenuItem?.title = shortcutMenuTitle()
-        refreshAll()
-        delegate?.statusBarController(self, didUpdateActivationShortcut: shortcut)
+        if let delegate {
+            delegate.statusBarController(self, didUpdateActivationShortcut: shortcut)
+        } else {
+            refreshAll()
+        }
     }
 
     func settingsWindowController(
         _ controller: SettingsWindowController,
         didUpdateCancelShortcut shortcut: ActivationShortcut
     ) {
-        refreshAll()
-        delegate?.statusBarController(self, didUpdateCancelShortcut: shortcut)
+        if let delegate {
+            delegate.statusBarController(self, didUpdateCancelShortcut: shortcut)
+        } else {
+            refreshAll()
+        }
     }
 
     func settingsWindowController(
         _ controller: SettingsWindowController,
         didUpdateModeCycleShortcut shortcut: ActivationShortcut
     ) {
-        refreshAll()
-        delegate?.statusBarController(self, didUpdateModeCycleShortcut: shortcut)
+        if let delegate {
+            delegate.statusBarController(self, didUpdateModeCycleShortcut: shortcut)
+        } else {
+            refreshAll()
+        }
     }
 
     func settingsWindowController(
         _ controller: SettingsWindowController,
         didUpdatePromptCycleShortcut shortcut: ActivationShortcut
     ) {
-        refreshAll()
-        delegate?.statusBarController(self, didUpdatePromptCycleShortcut: shortcut)
+        if let delegate {
+            delegate.statusBarController(self, didUpdatePromptCycleShortcut: shortcut)
+        } else {
+            refreshAll()
+        }
     }
 
     func settingsWindowController(
         _ controller: SettingsWindowController,
         didUpdateProcessorShortcut shortcut: ActivationShortcut
     ) {
-        refreshAll()
-        delegate?.statusBarController(self, didUpdateProcessorShortcut: shortcut)
+        if let delegate {
+            delegate.statusBarController(self, didUpdateProcessorShortcut: shortcut)
+        } else {
+            refreshAll()
+        }
     }
 
     func settingsWindowController(
         _ controller: SettingsWindowController,
         didSaveRemoteASRConfiguration configuration: RemoteASRConfiguration
     ) {
-        refreshAll()
-        delegate?.statusBarController(self, didSaveRemoteASRConfiguration: configuration)
+        if let delegate {
+            delegate.statusBarController(self, didSaveRemoteASRConfiguration: configuration)
+        } else {
+            refreshAll()
+        }
     }
 
     func settingsWindowController(
         _ controller: SettingsWindowController,
         didSelectASRBackend backend: ASRBackend
     ) {
-        refreshAll()
-        delegate?.statusBarController(self, didSelectASRBackend: backend)
+        if let delegate {
+            delegate.statusBarController(self, didSelectASRBackend: backend)
+        } else {
+            refreshAll()
+        }
     }
 
     func settingsWindowController(
         _ controller: SettingsWindowController,
         didSelect language: SupportedLanguage
     ) {
-        refreshAll()
-        delegate?.statusBarController(self, didSelect: language)
+        if let delegate {
+            delegate.statusBarController(self, didSelect: language)
+        } else {
+            refreshAll()
+        }
+    }
+
+    func settingsWindowControllerDidUpdatePromptWorkspace(_ controller: SettingsWindowController) {
+        refreshLLMMenuState()
+        needsStatusSummaryRefresh = true
     }
 
     func settingsWindowController(

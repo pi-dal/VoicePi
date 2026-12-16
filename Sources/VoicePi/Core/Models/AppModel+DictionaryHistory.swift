@@ -26,8 +26,9 @@ extension AppModel {
         guard !candidate.canonical.isEmpty else { return }
 
         withDictionaryDocument { dictionaryDocument in
+            let normalizedCandidate = DictionaryNormalization.normalized(candidate.canonical)
             if let index = dictionaryDocument.entries.firstIndex(where: {
-                DictionaryNormalization.normalized($0.canonical) == DictionaryNormalization.normalized(candidate.canonical)
+                DictionaryNormalization.normalized($0.canonical) == normalizedCandidate
             }) {
                 var existing = dictionaryDocument.entries[index]
                 existing.aliases = DictionaryNormalization.uniqueAliases(
@@ -40,18 +41,19 @@ extension AppModel {
             } else {
                 dictionaryDocument.entries.append(candidate)
             }
+            return true
         }
     }
 
     func editDictionaryTerm(id: UUID, canonical: String, aliases: [String], tag: String?) {
         withDictionaryDocument { dictionaryDocument in
             guard let index = dictionaryDocument.entries.firstIndex(where: { $0.id == id }) else {
-                return
+                return false
             }
 
             let existing = dictionaryDocument.entries[index]
             let normalizedCanonical = DictionaryNormalization.trimmed(canonical)
-            guard !normalizedCanonical.isEmpty else { return }
+            guard !normalizedCanonical.isEmpty else { return false }
 
             dictionaryDocument.entries[index] = DictionaryEntry(
                 id: existing.id,
@@ -62,42 +64,57 @@ extension AppModel {
                 createdAt: existing.createdAt,
                 updatedAt: Date()
             )
+            return true
         }
     }
 
     func deleteDictionaryTerm(id: UUID) {
         withDictionaryDocument { dictionaryDocument in
+            let originalCount = dictionaryDocument.entries.count
             dictionaryDocument.entries.removeAll { $0.id == id }
+            return dictionaryDocument.entries.count != originalCount
         }
     }
 
     func setDictionaryTermEnabled(id: UUID, isEnabled: Bool) {
         withDictionaryDocument { dictionaryDocument in
             guard let index = dictionaryDocument.entries.firstIndex(where: { $0.id == id }) else {
-                return
+                return false
             }
 
             var entry = dictionaryDocument.entries[index]
+            guard entry.isEnabled != isEnabled else { return false }
             entry.isEnabled = isEnabled
             entry.updatedAt = Date()
             dictionaryDocument.entries[index] = entry
+            return true
         }
     }
 
     @discardableResult
     func enqueueDictionarySuggestion(_ suggestion: DictionarySuggestion) -> Bool {
-        var queued = false
+        !enqueueDictionarySuggestions([suggestion]).isEmpty
+    }
+
+    @discardableResult
+    func enqueueDictionarySuggestions(_ suggestions: [DictionarySuggestion]) -> [DictionarySuggestion] {
+        guard !suggestions.isEmpty else { return [] }
+        var queued: [DictionarySuggestion] = []
+        queued.reserveCapacity(suggestions.count)
         withSuggestionDocument { suggestionsDocument in
-            let duplicateExists = suggestionsDocument.suggestions.contains { existing in
-                existing.originalFragment == suggestion.originalFragment &&
-                existing.correctedFragment == suggestion.correctedFragment &&
-                existing.proposedCanonical == suggestion.proposedCanonical &&
-                existing.proposedAliases == suggestion.proposedAliases &&
-                existing.sourceApplication == suggestion.sourceApplication
+            for suggestion in suggestions {
+                let duplicateExists = suggestionsDocument.suggestions.contains { existing in
+                    existing.originalFragment == suggestion.originalFragment &&
+                    existing.correctedFragment == suggestion.correctedFragment &&
+                    existing.proposedCanonical == suggestion.proposedCanonical &&
+                    existing.proposedAliases == suggestion.proposedAliases &&
+                    existing.sourceApplication == suggestion.sourceApplication
+                }
+                guard !duplicateExists else { continue }
+                suggestionsDocument.suggestions.append(suggestion)
+                queued.append(suggestion)
             }
-            guard !duplicateExists else { return }
-            suggestionsDocument.suggestions.append(suggestion)
-            queued = true
+            return !queued.isEmpty
         }
         return queued
     }
@@ -105,6 +122,7 @@ extension AppModel {
     func approveDictionarySuggestion(id: UUID) {
         guard let dictionaryStore else { return }
 
+        onLocalConfigWrite?()
         do {
             let result = try dictionaryStore.approveSuggestion(id: id)
             applyDictionaryDocuments(
@@ -119,12 +137,10 @@ extension AppModel {
     func dismissDictionarySuggestion(id: UUID) {
         guard let dictionaryStore else { return }
 
+        onLocalConfigWrite?()
         do {
             let suggestionsDocument = try dictionaryStore.removeSuggestion(id: id)
-            applyDictionaryDocuments(
-                dictionary: DictionaryDocument(entries: dictionaryEntries),
-                suggestions: suggestionsDocument
-            )
+            applyDictionarySuggestions(suggestionsDocument)
         } catch {
             handleDictionaryError(error, action: "dismiss suggestion")
         }
@@ -138,6 +154,27 @@ extension AppModel {
         guard !lines.isEmpty else { return }
 
         withDictionaryDocument { dictionaryDocument in
+            var canonicalIndexByNormalized: [String: Int] = [:]
+            canonicalIndexByNormalized.reserveCapacity(dictionaryDocument.entries.count + lines.count)
+            var aliasSet: Set<String> = []
+            aliasSet.reserveCapacity(dictionaryDocument.entries.count * 2)
+
+            for (index, entry) in dictionaryDocument.entries.enumerated() {
+                let normalizedCanonical = DictionaryNormalization.normalized(entry.canonical)
+                if !normalizedCanonical.isEmpty, canonicalIndexByNormalized[normalizedCanonical] == nil {
+                    canonicalIndexByNormalized[normalizedCanonical] = index
+                }
+                for alias in entry.aliases {
+                    let normalizedAlias = DictionaryNormalization.normalized(alias)
+                    if !normalizedAlias.isEmpty {
+                        aliasSet.insert(normalizedAlias)
+                    }
+                }
+            }
+
+            let now = Date()
+            var didMutate = false
+
             for line in lines {
                 guard let parsed = Self.parseImportedDictionaryLine(line) else { continue }
                 let candidate = DictionaryEntry(
@@ -148,26 +185,42 @@ extension AppModel {
 
                 let normalizedCanonical = DictionaryNormalization.normalized(candidate.canonical)
 
-                if let index = dictionaryDocument.entries.firstIndex(where: {
-                    DictionaryNormalization.normalized($0.canonical) == normalizedCanonical
-                }) {
+                if let index = canonicalIndexByNormalized[normalizedCanonical] {
                     var existing = dictionaryDocument.entries[index]
-                    existing.aliases = DictionaryNormalization.uniqueAliases(
+                    let mergedAliases = DictionaryNormalization.uniqueAliases(
                         existing.aliases + candidate.aliases,
                         excluding: existing.canonical
                     )
-                    existing.updatedAt = Date()
-                    dictionaryDocument.entries[index] = existing
+                    if mergedAliases != existing.aliases {
+                        existing.aliases = mergedAliases
+                        existing.updatedAt = now
+                        dictionaryDocument.entries[index] = existing
+                        for alias in mergedAliases {
+                            let normalizedAlias = DictionaryNormalization.normalized(alias)
+                            if !normalizedAlias.isEmpty {
+                                aliasSet.insert(normalizedAlias)
+                            }
+                        }
+                        didMutate = true
+                    }
                     continue
                 }
 
-                let conflictsAlias = dictionaryDocument.entries.contains { entry in
-                    entry.aliases.contains { DictionaryNormalization.normalized($0) == normalizedCanonical }
-                }
-                guard !conflictsAlias else { continue }
+                guard !aliasSet.contains(normalizedCanonical) else { continue }
 
+                let newIndex = dictionaryDocument.entries.count
                 dictionaryDocument.entries.append(candidate)
+                canonicalIndexByNormalized[normalizedCanonical] = newIndex
+                for alias in candidate.aliases {
+                    let normalizedAlias = DictionaryNormalization.normalized(alias)
+                    if !normalizedAlias.isEmpty {
+                        aliasSet.insert(normalizedAlias)
+                    }
+                }
+                didMutate = true
             }
+
+            return didMutate
         }
     }
 
@@ -216,11 +269,19 @@ extension AppModel {
         guard let historyStore else { return }
 
         do {
-            try historyStore.appendEntry(
+            if let created = try historyStore.appendEntryReturningCreated(
                 text: text,
                 recordingDurationMilliseconds: recordingDurationMilliseconds
-            )
-            refreshHistoryState()
+            ) {
+                var updated = historyEntries
+                updated.insert(created, at: 0)
+                if updated.count > HistoryStore.maximumEntryCount {
+                    updated.removeLast(updated.count - HistoryStore.maximumEntryCount)
+                }
+                historyEntries = updated
+            } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                refreshHistoryState()
+            }
         } catch {
             presentError("History update failed: \(error.localizedDescription)")
         }
@@ -229,17 +290,22 @@ extension AppModel {
     func deleteHistoryEntry(id: UUID) {
         guard let historyStore else { return }
 
+        let existingEntry = historyEntries.first(where: { $0.id == id })
+        let wasAtCapacity = historyEntries.count >= HistoryStore.maximumEntryCount
+
         do {
-            var document = try historyStore.loadHistory()
-            document.entries.removeAll { $0.id == id }
-            try historyStore.saveHistory(document)
-            refreshHistoryState()
+            try historyStore.deleteEntry(id: id, createdAt: existingEntry?.createdAt)
+            if wasAtCapacity {
+                refreshHistoryState()
+            } else {
+                historyEntries.removeAll { $0.id == id }
+            }
         } catch {
             presentError("History delete failed: \(error.localizedDescription)")
         }
     }
 
-    func persistConfiguration() {
+    func persistConfiguration(refinementPromptChanged: Bool = true) {
         persistFileConfiguration { configuration in
             configuration.llm.baseURL = llmConfiguration.baseURL
             configuration.llm.apiKey = llmConfiguration.apiKey
@@ -248,28 +314,49 @@ extension AppModel {
             configuration.llm.enableThinking = llmConfiguration.enableThinking ?? false
         }
 
-        do {
-            try configStore.saveUserPrompt(
-                llmConfiguration.refinementPrompt,
-                configuration: activeFileConfiguration
-            )
-        } catch {
-            presentError("Prompt save failed: \(error.localizedDescription)")
+        if refinementPromptChanged || lastPersistedUserPrompt != llmConfiguration.refinementPrompt {
+            persistUserPromptIfChanged(llmConfiguration.refinementPrompt)
         }
     }
 
-    func persistPromptWorkspace() {
+    func persistPromptWorkspace(userPresetsChanged: Bool = true) {
+        onLocalConfigWrite?()
         do {
-            try configStore.savePromptWorkspace(
-                promptWorkspace,
-                configuration: activeFileConfiguration
-            )
-            try configStore.saveUserPrompt(
-                resolvedRefinementPrompt(for: .voicePi) ?? "",
-                configuration: activeFileConfiguration
-            )
+            if userPresetsChanged {
+                try configStore.savePromptWorkspace(
+                    promptWorkspace,
+                    configuration: activeFileConfiguration
+                )
+            } else {
+                try configStore.savePromptWorkspaceManifest(
+                    promptWorkspace,
+                    configuration: activeFileConfiguration
+                )
+            }
+            let resolvedPrompt = resolvedRefinementPrompt(for: .voicePi) ?? ""
+            if lastPersistedUserPrompt != resolvedPrompt {
+                try configStore.saveUserPrompt(
+                    resolvedPrompt,
+                    configuration: activeFileConfiguration
+                )
+                lastPersistedUserPrompt = resolvedPrompt
+            }
         } catch {
             presentError("Prompt workspace save failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func persistUserPromptIfChanged(_ prompt: String) {
+        guard lastPersistedUserPrompt != prompt else { return }
+        onLocalConfigWrite?()
+        do {
+            try configStore.saveUserPrompt(
+                prompt,
+                configuration: activeFileConfiguration
+            )
+            lastPersistedUserPrompt = prompt
+        } catch {
+            presentError("Prompt save failed: \(error.localizedDescription)")
         }
     }
 
@@ -339,6 +426,7 @@ extension AppModel {
     }
 
     private func persistExternalProcessorState() {
+        onLocalConfigWrite?()
         do {
             try configStore.saveExternalProcessors(
                 .init(
@@ -353,38 +441,46 @@ extension AppModel {
     }
 
     private func withDictionaryDocument(
-        _ update: (inout DictionaryDocument) -> Void
+        _ update: (inout DictionaryDocument) -> Bool
     ) {
         guard let dictionaryStore else { return }
 
         do {
             var dictionaryDocument = try dictionaryStore.loadDictionary()
-            update(&dictionaryDocument)
+            guard update(&dictionaryDocument) else { return }
+            onLocalConfigWrite?()
             try dictionaryStore.saveDictionary(dictionaryDocument)
-            applyDictionaryDocuments(
-                dictionary: dictionaryDocument,
-                suggestions: DictionarySuggestionDocument(suggestions: dictionarySuggestions)
-            )
+            applyDictionaryEntries(dictionaryDocument)
         } catch {
             handleDictionaryError(error, action: "update")
         }
     }
 
     private func withSuggestionDocument(
-        _ update: (inout DictionarySuggestionDocument) -> Void
+        _ update: (inout DictionarySuggestionDocument) -> Bool
     ) {
         guard let dictionaryStore else { return }
 
         do {
             var suggestionsDocument = try dictionaryStore.loadSuggestions()
-            update(&suggestionsDocument)
+            guard update(&suggestionsDocument) else { return }
+            onLocalConfigWrite?()
             try dictionaryStore.saveSuggestions(suggestionsDocument)
-            applyDictionaryDocuments(
-                dictionary: DictionaryDocument(entries: dictionaryEntries),
-                suggestions: suggestionsDocument
-            )
+            applyDictionarySuggestions(suggestionsDocument)
         } catch {
             handleDictionaryError(error, action: "update suggestions")
+        }
+    }
+
+    private func applyDictionaryEntries(_ dictionary: DictionaryDocument) {
+        dictionaryEntries = dictionary.entries.sorted {
+            $0.canonical.localizedCaseInsensitiveCompare($1.canonical) == .orderedAscending
+        }
+    }
+
+    private func applyDictionarySuggestions(_ suggestions: DictionarySuggestionDocument) {
+        dictionarySuggestions = suggestions.suggestions.sorted { lhs, rhs in
+            lhs.capturedAt > rhs.capturedAt
         }
     }
 
@@ -392,12 +488,8 @@ extension AppModel {
         dictionary: DictionaryDocument,
         suggestions: DictionarySuggestionDocument
     ) {
-        dictionaryEntries = dictionary.entries.sorted {
-            $0.canonical.localizedCaseInsensitiveCompare($1.canonical) == .orderedAscending
-        }
-        dictionarySuggestions = suggestions.suggestions.sorted { lhs, rhs in
-            lhs.capturedAt > rhs.capturedAt
-        }
+        applyDictionaryEntries(dictionary)
+        applyDictionarySuggestions(suggestions)
     }
 
     func refreshHistoryState() {
@@ -405,8 +497,21 @@ extension AppModel {
 
         do {
             let document = try historyStore.loadHistory()
-            historyEntries = document.entries.sorted { lhs, rhs in
-                lhs.createdAt > rhs.createdAt
+            let entries = document.entries
+            var alreadySorted = true
+            if entries.count > 1 {
+                for idx in 1..<entries.count {
+                    if entries[idx - 1].createdAt < entries[idx].createdAt {
+                        alreadySorted = false
+                        break
+                    }
+                }
+            }
+            let sorted = alreadySorted
+                ? entries
+                : entries.sorted { $0.createdAt > $1.createdAt }
+            if historyEntries != sorted {
+                historyEntries = sorted
             }
         } catch {
             presentError("History load failed: \(error.localizedDescription)")

@@ -45,8 +45,11 @@ final class AppUpdatePanelController: NSWindowController, NSWindowDelegate {
     private var secondaryRole: AppUpdateActionRole?
     private var tertiaryRole: AppUpdateActionRole?
     private var actionHandler: ((AppUpdateActionRole) -> Void)?
+    private var lastRenderedReleaseNotes: String?
+    private var lastSyncedAppearanceName: NSAppearance.Name?
     var interfaceAppearance: NSAppearance? {
         didSet {
+            guard oldValue?.name != interfaceAppearance?.name else { return }
             window?.appearance = interfaceAppearance
             syncTheme()
         }
@@ -88,12 +91,18 @@ final class AppUpdatePanelController: NSWindowController, NSWindowDelegate {
         actionHandler: @escaping (AppUpdateActionRole) -> Void
     ) {
         self.actionHandler = actionHandler
-        syncTheme()
+        let wasVisible = window?.isVisible == true
+        let targetAppearanceName = (interfaceAppearance ?? window?.effectiveAppearance)?.name
+        if lastSyncedAppearanceName != targetAppearanceName {
+            syncTheme()
+        }
         apply(presentation)
-        showWindow(nil)
-        window?.center()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if !wasVisible {
+            showWindow(nil)
+            window?.center()
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     func dismissPanel() {
@@ -232,72 +241,112 @@ final class AppUpdatePanelController: NSWindowController, NSWindowDelegate {
         guard let window, let contentView = window.contentView else { return }
         window.appearance = interfaceAppearance
         let appearance = interfaceAppearance ?? window.effectiveAppearance
+        lastSyncedAppearanceName = appearance.name
         let pageBackgroundColor = PanelTheme.pageBackground(for: appearance)
         window.backgroundColor = pageBackgroundColor
         contentView.layer?.backgroundColor = pageBackgroundColor.cgColor
     }
 
     private func apply(_ presentation: AppUpdatePanelPresentation) {
-        titleLabel.stringValue = presentation.title
-        summaryLabel.stringValue = presentation.summary
-        statusLabel.stringValue = presentation.statusText
-        sourceLabel.stringValue = presentation.sourceText
-        strategyLabel.stringValue = presentation.strategyText
+        if titleLabel.stringValue != presentation.title {
+            titleLabel.stringValue = presentation.title
+        }
+        if summaryLabel.stringValue != presentation.summary {
+            summaryLabel.stringValue = presentation.summary
+        }
+        if statusLabel.stringValue != presentation.statusText {
+            statusLabel.stringValue = presentation.statusText
+        }
+        if sourceLabel.stringValue != presentation.sourceText {
+            sourceLabel.stringValue = presentation.sourceText
+        }
+        if strategyLabel.stringValue != presentation.strategyText {
+            strategyLabel.stringValue = presentation.strategyText
+        }
 
-        primaryButton.title = presentation.primaryAction.title
-        primaryButton.isEnabled = presentation.primaryAction.isEnabled
-        primaryButton.applyAppearance(isSelected: false)
+        if primaryButton.title != presentation.primaryAction.title
+            || primaryButton.isEnabled != presentation.primaryAction.isEnabled {
+            primaryButton.title = presentation.primaryAction.title
+            primaryButton.isEnabled = presentation.primaryAction.isEnabled
+            primaryButton.applyAppearance(isSelected: false)
+        }
         primaryRole = presentation.primaryAction.role
 
         if let secondary = presentation.secondaryAction {
+            let needsStyleUpdate = secondaryButton.isHidden
+                || secondaryButton.title != secondary.title
+                || secondaryButton.isEnabled != secondary.isEnabled
             secondaryButton.isHidden = false
-            secondaryButton.title = secondary.title
-            secondaryButton.isEnabled = secondary.isEnabled
-            secondaryButton.applyAppearance(isSelected: false)
+            if needsStyleUpdate {
+                secondaryButton.title = secondary.title
+                secondaryButton.isEnabled = secondary.isEnabled
+                secondaryButton.applyAppearance(isSelected: false)
+            }
             secondaryRole = secondary.role
         } else {
-            secondaryButton.isHidden = true
+            if !secondaryButton.isHidden {
+                secondaryButton.isHidden = true
+            }
             secondaryButton.isEnabled = false
             secondaryRole = nil
         }
 
         if let tertiary = presentation.tertiaryAction {
+            let needsStyleUpdate = tertiaryButton.isHidden
+                || tertiaryButton.title != tertiary.title
+                || tertiaryButton.isEnabled != tertiary.isEnabled
             tertiaryButton.isHidden = false
-            tertiaryButton.title = tertiary.title
-            tertiaryButton.isEnabled = tertiary.isEnabled
-            tertiaryButton.applyAppearance(isSelected: false)
+            if needsStyleUpdate {
+                tertiaryButton.title = tertiary.title
+                tertiaryButton.isEnabled = tertiary.isEnabled
+                tertiaryButton.applyAppearance(isSelected: false)
+            }
             tertiaryRole = tertiary.role
         } else {
-            tertiaryButton.isHidden = true
+            if !tertiaryButton.isHidden {
+                tertiaryButton.isHidden = true
+            }
             tertiaryButton.isEnabled = false
             tertiaryRole = nil
         }
 
         if let progress = presentation.progress {
-            progressLabel.isHidden = false
-            progressIndicator.isHidden = false
-            progressLabel.stringValue = progress.label
-            progressIndicator.isIndeterminate = progress.isIndeterminate
-            if progress.isIndeterminate {
-                progressIndicator.startAnimation(nil)
-            } else {
-                progressIndicator.stopAnimation(nil)
+            if progressLabel.isHidden { progressLabel.isHidden = false }
+            if progressIndicator.isHidden { progressIndicator.isHidden = false }
+            if progressLabel.stringValue != progress.label {
+                progressLabel.stringValue = progress.label
+            }
+            if progressIndicator.isIndeterminate != progress.isIndeterminate {
+                progressIndicator.isIndeterminate = progress.isIndeterminate
+                if progress.isIndeterminate {
+                    progressIndicator.startAnimation(nil)
+                } else {
+                    progressIndicator.stopAnimation(nil)
+                }
+            }
+            if !progress.isIndeterminate {
                 progressIndicator.doubleValue = progress.fraction ?? 0
             }
         } else {
-            progressLabel.isHidden = true
-            progressIndicator.isHidden = true
-            progressIndicator.stopAnimation(nil)
+            if !progressLabel.isHidden { progressLabel.isHidden = true }
+            if !progressIndicator.isHidden {
+                progressIndicator.isHidden = true
+                progressIndicator.stopAnimation(nil)
+            }
         }
 
         if let notes = presentation.releaseNotes {
             releaseNotesTitleLabel.isHidden = false
             releaseNotesScrollView.isHidden = false
-            releaseNotesTextView.textStorage?.setAttributedString(
-                AppUpdateReleaseNotesRenderer.attributedString(from: notes)
-            )
-            releaseNotesTextView.sizeToFit()
+            if lastRenderedReleaseNotes != notes {
+                lastRenderedReleaseNotes = notes
+                releaseNotesTextView.textStorage?.setAttributedString(
+                    AppUpdateReleaseNotesRenderer.attributedString(from: notes)
+                )
+                releaseNotesTextView.sizeToFit()
+            }
         } else {
+            lastRenderedReleaseNotes = nil
             releaseNotesTitleLabel.isHidden = true
             releaseNotesScrollView.isHidden = true
             releaseNotesTextView.string = ""

@@ -10,6 +10,18 @@ extension AppModel {
         cachedPromptLibrary?.starterPresets ?? []
     }
 
+    var hasWebsitePromptBindings: Bool {
+        promptWorkspace.strictModeEnabled && promptWorkspace.hasUserWebsiteBindings
+    }
+
+    func shouldQueryWebsiteHostForDestination(bundleID: String?) -> Bool {
+        guard promptWorkspace.strictModeEnabled,
+              promptWorkspace.hasUserWebsiteBindings else {
+            return false
+        }
+        return !promptWorkspace.hasAppBinding(for: bundleID)
+    }
+
     func promptPreset(id: String) -> PromptPreset? {
         if id == PromptPreset.builtInDefaultID {
             return PromptPreset.builtInDefault
@@ -19,15 +31,27 @@ extension AppModel {
             return userPreset
         }
 
-        return starterPromptPresets().first(where: { $0.id == id })
+        return cachedPromptLibrary?.starterPreset(id: id)
     }
 
+    private static let emptyPromptLibrary = PromptLibrary(
+        optionGroups: [:],
+        profiles: [:],
+        fragments: [:],
+        appPolicies: [:]
+    )
+
     func orderedPromptCyclePresets() -> [PromptPreset] {
-        [PromptPreset.builtInDefault]
+        if let cachedOrderedPromptCyclePresets {
+            return cachedOrderedPromptCyclePresets
+        }
+        let ordered = [PromptPreset.builtInDefault]
             + starterPromptPresets()
             + promptWorkspace.userPresets.sorted(by: {
                 $0.resolvedTitle.localizedCaseInsensitiveCompare($1.resolvedTitle) == .orderedAscending
             })
+        cachedOrderedPromptCyclePresets = ordered
+        return ordered
     }
 
     func nextPromptCycleSelection(from selection: PromptActiveSelection? = nil) -> PromptActiveSelection? {
@@ -94,8 +118,10 @@ extension AppModel {
             appBundleIDs: appBundleIDs,
             websiteHosts: websiteHosts
         )
-        saveUserPromptPreset(preset)
-        setActivePromptSelection(.preset(preset.id))
+        var next = promptWorkspace
+        next.saveUserPreset(preset)
+        next.activeSelection = .preset(preset.id)
+        promptWorkspace = next
         return preset
     }
 
@@ -110,8 +136,10 @@ extension AppModel {
             appBundleIDs: sourcePreset.appBundleIDs,
             websiteHosts: sourcePreset.websiteHosts
         )
-        saveUserPromptPreset(duplicate)
-        setActivePromptSelection(.preset(duplicate.id))
+        var next = promptWorkspace
+        next.saveUserPreset(duplicate)
+        next.activeSelection = .preset(duplicate.id)
+        promptWorkspace = next
         return duplicate
     }
 
@@ -126,12 +154,7 @@ extension AppModel {
         destination: PromptDestinationContext? = nil
     ) -> ResolvedPromptPreset {
         _ = appID
-        let library = cachedPromptLibrary ?? PromptLibrary(
-            optionGroups: [:],
-            profiles: [:],
-            fragments: [:],
-            appPolicies: [:]
-        )
+        let library = cachedPromptLibrary ?? Self.emptyPromptLibrary
 
         return PromptWorkspaceResolver.resolve(
             workspace: promptWorkspace,
@@ -198,18 +221,22 @@ extension AppModel {
     }
 
     func setMicrophoneAuthorization(_ state: AuthorizationState) {
+        guard microphoneAuthorization != state else { return }
         microphoneAuthorization = state
     }
 
     func setSpeechAuthorization(_ state: AuthorizationState) {
+        guard speechAuthorization != state else { return }
         speechAuthorization = state
     }
 
     func setAccessibilityAuthorization(_ state: AuthorizationState) {
+        guard accessibilityAuthorization != state else { return }
         accessibilityAuthorization = state
     }
 
     func setInputMonitoringAuthorization(_ state: AuthorizationState) {
+        guard inputMonitoringAuthorization != state else { return }
         inputMonitoringAuthorization = state
     }
 

@@ -41,7 +41,7 @@ elif ! grep -q "site" pnpm-workspace.yaml 2>/dev/null; then
   exit 1
 else
   echo "==> Running site tests"
-  cd site && pnpm test -- --run
+  cd site && pnpm exec vitest run
   echo
   echo "==> Running site typecheck"
   pnpm typecheck

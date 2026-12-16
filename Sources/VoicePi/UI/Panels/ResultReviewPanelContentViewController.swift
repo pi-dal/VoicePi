@@ -41,6 +41,9 @@ final class ResultReviewPanelContentViewController: NSViewController {
     private var payload: ResultReviewPanelPayload?
     private var state: ResultReviewPanelPresentationState?
     private var promptSelectionState: ResultReviewPanelPromptSelectionState?
+    private var lastLayoutContentSize: NSSize = .zero
+    private var lastLayoutText: String?
+    private var renderedPromptOptions: [ResultReviewPanelPromptOption] = []
 
     var onPromptSelectionChanged: ((String) -> Void)?
     var onRegenerateRequested: (() -> Void)?
@@ -474,17 +477,20 @@ final class ResultReviewPanelContentViewController: NSViewController {
     }
 
     private func loadVoicePiIcon() -> NSImage? {
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
-        return NSApp.applicationIconImage
+        VoicePiBrandIcon.appIconImage()
     }
 
     private func updateOutputTextLayout() {
         guard let textContainer = outputTextView.textContainer else { return }
 
         let contentSize = outputScrollView.contentSize
+        let currentText = outputTextView.string
+        guard contentSize != lastLayoutContentSize || currentText != lastLayoutText else {
+            return
+        }
+        lastLayoutContentSize = contentSize
+        lastLayoutText = currentText
+
         let textWidth = max(0, contentSize.width - outputTextView.textContainerInset.width * 2)
         textContainer.containerSize = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
         textContainer.widthTracksTextView = true
@@ -501,10 +507,13 @@ final class ResultReviewPanelContentViewController: NSViewController {
         selectedPresetID: String
     ) {
         let previousSelection = promptPresetPopup.selectedItem?.representedObject as? String
-        promptPresetPopup.removeAllItems()
-        for option in options {
-            promptPresetPopup.addItem(withTitle: option.title)
-            promptPresetPopup.lastItem?.representedObject = option.presetID
+        if renderedPromptOptions != options {
+            renderedPromptOptions = options
+            promptPresetPopup.removeAllItems()
+            for option in options {
+                promptPresetPopup.addItem(withTitle: option.title)
+                promptPresetPopup.lastItem?.representedObject = option.presetID
+            }
         }
 
         let targetPresetID = options.contains(where: { $0.presetID == selectedPresetID })
@@ -514,8 +523,10 @@ final class ResultReviewPanelContentViewController: NSViewController {
            let index = promptPresetPopup.itemArray.firstIndex(where: {
                ($0.representedObject as? String) == targetPresetID
            }) {
-            promptPresetPopup.selectItem(at: index)
-        } else if promptPresetPopup.numberOfItems > 0 {
+            if promptPresetPopup.indexOfSelectedItem != index {
+                promptPresetPopup.selectItem(at: index)
+            }
+        } else if promptPresetPopup.numberOfItems > 0, promptPresetPopup.indexOfSelectedItem != 0 {
             promptPresetPopup.selectItem(at: 0)
         }
     }

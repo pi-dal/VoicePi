@@ -226,6 +226,40 @@ struct ShortcutMonitorTests {
     }
 
     @Test
+    func listenOnlyModifierShortcutNeverSuppressesFlagsChanged() {
+        let shortcut = ActivationShortcut(
+            keyCodes: [],
+            modifierFlagsRawValue: NSEvent.ModifierFlags([.option, .function]).intersection(.deviceIndependentFlagsMask).rawValue
+        )
+        #expect(
+            ShortcutEventSuppression.shouldSuppressFlagsChangedEvent(
+                suppressesMatchedEvents: false,
+                shortcut: shortcut,
+                keyCode: CGKeyCode(kVK_Function),
+                flags: CGEventFlags([.maskAlternate, .maskSecondaryFn])
+            ) == false
+        )
+        #expect(
+            ShortcutMonitor.shouldSuppressFlagsChangedDecision(
+                suppressesMatchedEvents: false,
+                shortcut: shortcut,
+                keyCode: CGKeyCode(kVK_Function),
+                flags: CGEventFlags([.maskAlternate, .maskSecondaryFn]),
+                result: ShortcutMonitorResult(didPress: true, didRelease: false)
+            ) == false
+        )
+        #expect(
+            ShortcutMonitor.shouldSuppressFlagsChangedDecision(
+                suppressesMatchedEvents: true,
+                shortcut: shortcut,
+                keyCode: CGKeyCode(kVK_Function),
+                flags: CGEventFlags([.maskAlternate]),
+                result: ShortcutMonitorResult(didPress: false, didRelease: true)
+            ) == false
+        )
+    }
+
+    @Test
     func shortcutHoldEvaluationRequiresAllKeysAndModifiersToRemainPressed() {
         let shortcut = ActivationShortcut(
             keyCodes: [37],

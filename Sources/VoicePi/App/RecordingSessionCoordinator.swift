@@ -74,14 +74,6 @@ final class RecordingSessionCoordinator {
         }
     }
 
-    var isAwaitingRealtimeFinalization: Bool {
-        get { appController?.isAwaitingRealtimeFinalization ?? false }
-        set {
-            guard let appController else { return }
-            appController.isAwaitingRealtimeFinalization = newValue
-        }
-    }
-
     var latestTranscript: String {
         get { appController?.latestTranscript ?? "" }
         set {
@@ -119,6 +111,7 @@ final class RecordingSessionCoordinator {
         activeCapturedSourceSnapshot = nil
         activeRecordingLatencyTrace = nil
         activeFloatingRefiningPresentationStartedAt = nil
+        appController?.lastResolvedRefinementPromptPresetID = nil
         appController?.realtimeOverlayUpdateGate.reset()
         realtimeAudioFramePump = nil
     }
@@ -154,6 +147,9 @@ final class RecordingSessionCoordinator {
         appController?.cancelPostInjectionLearning()
         appController?.clearResultReviewState()
         appController?.isProcessingRelease = false
+        Task { @MainActor [weak self] in
+            await self?.appController?.realtimeASRSessionCoordinator.close()
+        }
         appController?.finishActiveRecordingLatency(.cancelled)
         clearActiveRecordingWorkflowState()
         latestTranscript = ""

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum HistoryStoreError: LocalizedError, Equatable {
@@ -139,9 +140,14 @@ struct HistoryEntry: Codable, Equatable, Identifiable {
         self.id = id
         self.text = text
         self.createdAt = createdAt
-        let counts = HistoryTextUsageCounter.count(in: text)
-        self.characterCount = max(0, characterCount ?? counts.characterCount)
-        self.wordCount = max(0, wordCount ?? counts.wordCount)
+        if let characterCount, let wordCount {
+            self.characterCount = max(0, characterCount)
+            self.wordCount = max(0, wordCount)
+        } else {
+            let counts = HistoryTextUsageCounter.count(in: text)
+            self.characterCount = max(0, characterCount ?? counts.characterCount)
+            self.wordCount = max(0, wordCount ?? counts.wordCount)
+        }
         self.recordingDurationMilliseconds = max(0, recordingDurationMilliseconds)
     }
 }
@@ -154,6 +160,21 @@ protocol HistoryStoring {
     func loadHistory() throws -> HistoryDocument
     func saveHistory(_ document: HistoryDocument) throws
     func appendEntry(text: String, recordingDurationMilliseconds: Int) throws
+    func appendEntryReturningCreated(text: String, recordingDurationMilliseconds: Int) throws -> HistoryEntry?
+    func deleteEntry(id: UUID, createdAt: Date?) throws
+}
+
+extension HistoryStoring {
+    func appendEntryReturningCreated(text: String, recordingDurationMilliseconds: Int) throws -> HistoryEntry? {
+        try appendEntry(text: text, recordingDurationMilliseconds: recordingDurationMilliseconds)
+        return nil
+    }
+
+    func deleteEntry(id: UUID, createdAt: Date?) throws {
+        var document = try loadHistory()
+        document.entries.removeAll { $0.id == id }
+        try saveHistory(document)
+    }
 }
 
 private struct HistoryJSONLRecord: Codable {
@@ -205,6 +226,7 @@ final class HistoryStore: HistoryStoring {
     private let storageMode: StorageMode
     private let fileManager: FileManager
     private let encoder: JSONEncoder
+    private let lineEncoder: JSONEncoder
     private let decoder: JSONDecoder
 
     init(
@@ -218,6 +240,9 @@ final class HistoryStore: HistoryStoring {
         self.encoder = encoder
         self.decoder = decoder
         self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let lineEncoder = JSONEncoder()
+        lineEncoder.outputFormatting = [.sortedKeys]
+        self.lineEncoder = lineEncoder
     }
 
     init(
@@ -231,6 +256,9 @@ final class HistoryStore: HistoryStoring {
         self.encoder = encoder
         self.decoder = decoder
         self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let lineEncoder = JSONEncoder()
+        lineEncoder.outputFormatting = [.sortedKeys]
+        self.lineEncoder = lineEncoder
     }
 
     convenience init(fileManager: FileManager = .default) throws {
@@ -269,30 +297,51 @@ final class HistoryStore: HistoryStoring {
     }
 
     func appendEntry(text: String, recordingDurationMilliseconds: Int = 0) throws {
+        _ = try appendEntryReturningCreated(
+            text: text,
+            recordingDurationMilliseconds: recordingDurationMilliseconds
+        )
+    }
+
+    @discardableResult
+    func appendEntryReturningCreated(
+        text: String,
+        recordingDurationMilliseconds: Int = 0
+    ) throws -> HistoryEntry? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return nil }
+
+        let entry = HistoryEntry(
+            text: trimmed,
+            recordingDurationMilliseconds: recordingDurationMilliseconds
+        )
 
         switch storageMode {
         case .jsonFile:
             var document = try loadHistory()
-            document.entries.insert(
-                HistoryEntry(
-                    text: trimmed,
-                    recordingDurationMilliseconds: recordingDurationMilliseconds
-                ),
-                at: 0
-            )
+            document.entries.insert(entry, at: 0)
             if document.entries.count > Self.maximumEntryCount {
                 document.entries = Array(document.entries.prefix(Self.maximumEntryCount))
             }
             try saveHistory(document)
         case .monthlyJSONL(let historyDirectoryURL):
-            try appendMonthlyJSONLEntry(
-                HistoryEntry(
-                    text: trimmed,
-                    recordingDurationMilliseconds: recordingDurationMilliseconds
-                ),
-                to: historyDirectoryURL
+            try appendMonthlyJSONLEntry(entry, to: historyDirectoryURL)
+        }
+
+        return entry
+    }
+
+    func deleteEntry(id: UUID, createdAt: Date? = nil) throws {
+        switch storageMode {
+        case .jsonFile:
+            var document = try loadHistory()
+            document.entries.removeAll { $0.id == id }
+            try saveHistory(document)
+        case .monthlyJSONL(let historyDirectoryURL):
+            try deleteMonthlyJSONLEntry(
+                id: id,
+                createdAt: createdAt,
+                in: historyDirectoryURL
             )
         }
     }
@@ -336,12 +385,27 @@ final class HistoryStore: HistoryStoring {
         .sorted { $0.lastPathComponent > $1.lastPathComponent }
 
         var entries: [HistoryEntry] = []
+        entries.reserveCapacity(Self.maximumEntryCount)
         for file in files {
-            let content = try String(contentsOf: file, encoding: .utf8)
-            for line in content.split(whereSeparator: \.isNewline) {
-                let data = Data(line.utf8)
-                let record = try decoder.decode(HistoryJSONLRecord.self, from: data)
-                entries.append(record.entry)
+            let fileData = try Data(contentsOf: file)
+            var lineStart = fileData.startIndex
+            let endIndex = fileData.endIndex
+            while lineStart < endIndex {
+                let lineEnd = fileData[lineStart..<endIndex].firstIndex(of: 0x0A) ?? endIndex
+                var trimmedEnd = lineEnd
+                while trimmedEnd > lineStart && fileData[trimmedEnd - 1] == 0x0D {
+                    trimmedEnd -= 1
+                }
+                if trimmedEnd > lineStart,
+                   let record = try? decoder.decode(HistoryJSONLRecord.self, from: fileData[lineStart..<trimmedEnd]) {
+                    entries.append(record.entry)
+                }
+                lineStart = lineEnd < endIndex ? fileData.index(after: lineEnd) : endIndex
+            }
+            // Month files are sorted newest-first (yyyy-MM.jsonl). Once we have filled
+            // maximumEntryCount entries from newer months, older months cannot displace them.
+            if entries.count >= Self.maximumEntryCount {
+                break
             }
         }
 
@@ -360,51 +424,132 @@ final class HistoryStore: HistoryStoring {
             at: historyDirectoryURL,
             includingPropertiesForKeys: nil
         ).filter { $0.pathExtension.lowercased() == "jsonl" }
-        for file in existingFiles {
-            try fileManager.removeItem(at: file)
-        }
 
         let grouped = Dictionary(grouping: document.entries) { entry in
             VoicePiConfigPaths.historyMonthString(for: entry.createdAt)
         }
 
-        let lineEncoder = JSONEncoder()
-        lineEncoder.outputFormatting = [.sortedKeys]
+        var writtenFilenames: Set<String> = []
+        writtenFilenames.reserveCapacity(grouped.count)
+
         for month in grouped.keys.sorted() {
             let entries = (grouped[month] ?? []).sorted(by: { $0.createdAt > $1.createdAt })
             let lines = try entries.map { entry -> String in
                 try encodeMonthlyJSONLLine(for: entry, encoder: lineEncoder)
             }
             let payload = lines.isEmpty ? "" : "\(lines.joined(separator: "\n"))\n"
-            let fileURL = historyDirectoryURL.appendingPathComponent("\(month).jsonl", isDirectory: false)
+            let filename = "\(month).jsonl"
+            let fileURL = historyDirectoryURL.appendingPathComponent(filename, isDirectory: false)
+            try payload.write(to: fileURL, atomically: true, encoding: .utf8)
+            writtenFilenames.insert(filename)
+        }
+
+        for file in existingFiles where !writtenFilenames.contains(file.lastPathComponent) {
+            try fileManager.removeItem(at: file)
+        }
+    }
+
+    private func deleteMonthlyJSONLEntry(
+        id: UUID,
+        createdAt: Date?,
+        in historyDirectoryURL: URL
+    ) throws {
+        guard fileManager.fileExists(atPath: historyDirectoryURL.path) else { return }
+
+        if let createdAt {
+            let hintedFileURL = historyDirectoryURL.appendingPathComponent(
+                "\(VoicePiConfigPaths.historyMonthString(for: createdAt)).jsonl",
+                isDirectory: false
+            )
+            if fileManager.fileExists(atPath: hintedFileURL.path),
+               try removeEntry(id: id, fromMonthlyJSONLFile: hintedFileURL) {
+                return
+            }
+        }
+
+        let files = try fileManager.contentsOfDirectory(
+            at: historyDirectoryURL,
+            includingPropertiesForKeys: nil
+        )
+        .filter { $0.pathExtension.lowercased() == "jsonl" }
+        .sorted { $0.lastPathComponent > $1.lastPathComponent }
+
+        for file in files {
+            if try removeEntry(id: id, fromMonthlyJSONLFile: file) {
+                return
+            }
+        }
+    }
+
+    private func removeEntry(id: UUID, fromMonthlyJSONLFile fileURL: URL) throws -> Bool {
+        let content = try String(contentsOf: fileURL, encoding: .utf8)
+        let idUpper = id.uuidString
+        let idLower = idUpper.lowercased()
+        guard content.contains(idUpper) || content.contains(idLower) else {
+            return false
+        }
+
+        let rawLines = content.split(whereSeparator: \.isNewline)
+        var keptLines: [Substring] = []
+        keptLines.reserveCapacity(rawLines.count)
+        var removedAny = false
+
+        for line in rawLines {
+            if (line.contains(idUpper) || line.contains(idLower)),
+               let record = try? decoder.decode(HistoryJSONLRecord.self, from: Data(line.utf8)),
+               record.id == id {
+                removedAny = true
+                continue
+            }
+            keptLines.append(line)
+        }
+
+        guard removedAny else { return false }
+
+        if keptLines.isEmpty {
+            try fileManager.removeItem(at: fileURL)
+        } else {
+            let payload = keptLines.joined(separator: "\n") + "\n"
             try payload.write(to: fileURL, atomically: true, encoding: .utf8)
         }
+        return true
     }
 
     private func appendMonthlyJSONLEntry(
         _ entry: HistoryEntry,
         to historyDirectoryURL: URL
     ) throws {
-        try fileManager.createDirectory(at: historyDirectoryURL, withIntermediateDirectories: true)
+        var lineData = try lineEncoder.encode(HistoryJSONLRecord(entry: entry))
+        lineData.append(0x0A)
 
         let fileURL = historyDirectoryURL.appendingPathComponent(
             "\(VoicePiConfigPaths.historyMonthString(for: entry.createdAt)).jsonl",
             isDirectory: false
         )
-        let lineEncoder = JSONEncoder()
-        lineEncoder.outputFormatting = [.sortedKeys]
-        let payload = "\(try encodeMonthlyJSONLLine(for: entry, encoder: lineEncoder))\n"
+        let path = fileURL.path
 
-        if !fileManager.fileExists(atPath: fileURL.path) {
-            try payload.write(to: fileURL, atomically: true, encoding: .utf8)
-            return
+        var fd = Darwin.open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        if fd < 0 && errno == ENOENT {
+            try fileManager.createDirectory(at: historyDirectoryURL, withIntermediateDirectories: true)
+            fd = Darwin.open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         }
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { Darwin.close(fd) }
 
-        let handle = try FileHandle(forWritingTo: fileURL)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        if let data = payload.data(using: .utf8) {
-            try handle.write(contentsOf: data)
+        try lineData.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            var totalWritten = 0
+            let totalBytes = rawBuffer.count
+            while totalWritten < totalBytes {
+                let written = Darwin.write(fd, base.advanced(by: totalWritten), totalBytes - totalWritten)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                totalWritten += written
+            }
         }
     }
 

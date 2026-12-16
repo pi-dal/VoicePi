@@ -46,6 +46,12 @@ final class TextInjector {
     private let pasteboard = NSPasteboard.general
     private let timing: TextInjectionTiming
     private let logger: Logger
+    private var pendingRestoreTask: Task<Void, Never>?
+    private var preservedOriginalPasteboard: PasteboardSnapshot?
+    private var pendingExpectedChangeCount: Int?
+    private var cachedASCIIInputSource: TISInputSource?
+    private var cachedPrivateEventSource: CGEventSource?
+    nonisolated(unsafe) private var inputSourceObserver: NSObjectProtocol?
 
     init(
         timing: TextInjectionTiming = .default,
@@ -53,6 +59,21 @@ final class TextInjector {
     ) {
         self.timing = timing
         self.logger = logger
+        self.inputSourceObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.cachedASCIIInputSource = nil
+            }
+        }
+    }
+
+    deinit {
+        if let observer = inputSourceObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+        }
     }
 
     nonisolated static func performOnMainThread<T: Sendable>(
@@ -81,45 +102,54 @@ final class TextInjector {
     }
 
     private func performInjection(text: String) async throws {
-        let trimmed = text.trimmingCharacters(in: .newlines)
-        guard !trimmed.isEmpty else { return }
-
-        let originalPasteboard = capturePasteboardItems()
+        let originalPasteboard = beginPasteboardSession()
         let originalInputSource = currentInputSourceSnapshot()
 
         let plan = TextInjectionExecutionPlan.make(
             needsInputSourceSwitch: originalInputSource?.isCJK == true,
             timing: timing
         )
-        let switchedToASCII = plan.needsInputSourceSwitch
+        var didSwitchToASCII = false
+        var didRestoreInputSource = false
+        var injectedClipboardChangeCount: Int?
 
         do {
-            if switchedToASCII {
+            if plan.needsInputSourceSwitch {
                 _ = try switchToASCIIInputSource()
+                didSwitchToASCII = true
                 try await Task.sleep(for: plan.timing.inputSourceSwitchSettleDelay)
             }
 
             try setClipboard(text: text)
-            let injectedClipboardChangeCount = pasteboard.changeCount
+            let changeCount = pasteboard.changeCount
+            injectedClipboardChangeCount = changeCount
             try await Task.sleep(for: plan.timing.clipboardSettleDelay)
 
             try await simulateCommandV(keyPressInterval: plan.timing.keyPressInterval)
             try await Task.sleep(for: plan.timing.postPasteSettleDelay)
 
-            if switchedToASCII {
+            if didSwitchToASCII {
                 try await Task.sleep(for: plan.timing.restoreInputSourceSettleDelay)
                 try restoreInputSource(originalInputSource)
+                didRestoreInputSource = true
             }
 
             schedulePasteboardRestore(
                 originalPasteboard,
-                expectedInjectedChangeCount: injectedClipboardChangeCount,
+                expectedInjectedChangeCount: changeCount,
                 after: remainingClipboardRestoreDelay()
             )
         } catch {
-            restorePasteboardItems(originalPasteboard)
+            if let changeCount = injectedClipboardChangeCount {
+                restorePasteboardSnapshotIfSafe(
+                    originalPasteboard,
+                    expectedInjectedChangeCount: changeCount
+                )
+            } else {
+                preservedOriginalPasteboard = nil
+            }
 
-            if switchedToASCII {
+            if didSwitchToASCII && !didRestoreInputSource {
                 _ = try? restoreInputSource(originalInputSource)
             }
 
@@ -131,36 +161,29 @@ final class TextInjector {
 
     // MARK: - Pasteboard
 
-    private func capturePasteboardItems() -> [NSPasteboardItem]? {
-        pasteboard.pasteboardItems?.compactMap { item in
-            let copy = NSPasteboardItem()
-            var copiedAnyType = false
+    private func beginPasteboardSession() -> PasteboardSnapshot {
+        pendingRestoreTask?.cancel()
+        pendingRestoreTask = nil
 
-            for type in item.types {
-                if let data = item.data(forType: type) {
-                    copy.setData(data, forType: type)
-                    copiedAnyType = true
-                } else if let string = item.string(forType: type) {
-                    copy.setString(string, forType: type)
-                    copiedAnyType = true
-                } else if let propertyList = item.propertyList(forType: type) {
-                    copy.setPropertyList(propertyList, forType: type)
-                    copiedAnyType = true
-                }
-            }
-
-            return copiedAnyType ? copy : nil
+        let snapshot: PasteboardSnapshot
+        if let preserved = preservedOriginalPasteboard,
+           let expectedChangeCount = pendingExpectedChangeCount,
+           PasteboardRestoreDecision.shouldRestore(
+               expectedInjectedChangeCount: expectedChangeCount,
+               currentChangeCount: pasteboard.changeCount
+           ) {
+            snapshot = preserved
+        } else {
+            snapshot = PasteboardSnapshot.capture(from: pasteboard)
         }
-    }
 
-    private func restorePasteboardItems(_ items: [NSPasteboardItem]?) {
-        pasteboard.clearContents()
-        guard let items, !items.isEmpty else { return }
-        _ = pasteboard.writeObjects(items)
+        pendingExpectedChangeCount = nil
+        preservedOriginalPasteboard = snapshot
+        return snapshot
     }
 
     private func schedulePasteboardRestore(
-        _ items: [NSPasteboardItem]?,
+        _ snapshot: PasteboardSnapshot,
         expectedInjectedChangeCount: Int,
         after delay: Duration
     ) {
@@ -169,22 +192,28 @@ final class TextInjector {
             "pasteboard_restore_scheduled delay_ms=\(delayMilliseconds) expected_change_count=\(expectedInjectedChangeCount)"
         )
 
-        Task { @MainActor [weak self] in
+        pendingExpectedChangeCount = expectedInjectedChangeCount
+        pendingRestoreTask?.cancel()
+        pendingRestoreTask = Task { @MainActor [weak self] in
             guard let self else { return }
             if delayMilliseconds > 0 {
                 try? await Task.sleep(for: delay)
             }
-            self.restorePasteboardItemsIfSafe(
-                items,
+            guard !Task.isCancelled else { return }
+            self.pendingRestoreTask = nil
+            self.pendingExpectedChangeCount = nil
+            self.restorePasteboardSnapshotIfSafe(
+                snapshot,
                 expectedInjectedChangeCount: expectedInjectedChangeCount
             )
         }
     }
 
-    private func restorePasteboardItemsIfSafe(
-        _ items: [NSPasteboardItem]?,
+    private func restorePasteboardSnapshotIfSafe(
+        _ snapshot: PasteboardSnapshot,
         expectedInjectedChangeCount: Int
     ) {
+        preservedOriginalPasteboard = nil
         let currentChangeCount = pasteboard.changeCount
         guard PasteboardRestoreDecision.shouldRestore(
             expectedInjectedChangeCount: expectedInjectedChangeCount,
@@ -196,16 +225,14 @@ final class TextInjector {
             return
         }
 
-        restorePasteboardItems(items)
+        snapshot.restore(to: pasteboard)
         logger.debug(
             "pasteboard_restore_completed expected_change_count=\(expectedInjectedChangeCount)"
         )
     }
 
     private func setClipboard(text: String) throws {
-        pasteboard.clearContents()
-
-        guard pasteboard.setString(text, forType: .string) else {
+        guard PasteboardSnapshot.setTransientString(text, on: pasteboard) else {
             throw TextInjectorError.clipboardUnavailable
         }
     }
@@ -227,8 +254,26 @@ final class TextInjector {
         }
 
         let source = unmanagedSource.takeRetainedValue()
-        let sourceID = propertyString(for: source, key: kTISPropertyInputSourceID)
         let languages = propertyStrings(for: source, key: kTISPropertyInputSourceLanguages)
+        if TextInjectorSupport.isLikelyCJKInputSource(id: nil, languages: languages, category: nil) {
+            return InputSourceSnapshot(
+                source: source,
+                sourceID: nil,
+                languages: languages,
+                category: nil,
+                isCJK: true
+            )
+        }
+        let sourceID = propertyString(for: source, key: kTISPropertyInputSourceID)
+        if TextInjectorSupport.isLikelyCJKInputSource(id: sourceID, languages: [], category: nil) {
+            return InputSourceSnapshot(
+                source: source,
+                sourceID: sourceID,
+                languages: languages,
+                category: nil,
+                isCJK: true
+            )
+        }
         let category = propertyString(for: source, key: kTISPropertyInputSourceCategory)
 
         return InputSourceSnapshot(
@@ -245,14 +290,23 @@ final class TextInjector {
     }
 
     private func switchToASCIIInputSource() throws -> Bool {
+        let usedCache = cachedASCIIInputSource != nil
         let asciiSource = try findASCIIInputSource()
         let status = TISSelectInputSource(asciiSource)
 
-        guard status == noErr else {
-            throw TextInjectorError.inputSourceSwitchFailed
+        if status == noErr {
+            return true
         }
 
-        return true
+        if usedCache {
+            cachedASCIIInputSource = nil
+            let refreshedSource = try findASCIIInputSource()
+            if TISSelectInputSource(refreshedSource) == noErr {
+                return true
+            }
+        }
+
+        throw TextInjectorError.inputSourceSwitchFailed
     }
 
     @discardableResult
@@ -268,6 +322,26 @@ final class TextInjector {
     }
 
     private func findASCIIInputSource() throws -> TISInputSource {
+        if let cachedASCIIInputSource {
+            return cachedASCIIInputSource
+        }
+
+        if let unmanagedDefaultASCII = TISCopyCurrentASCIICapableKeyboardInputSource() {
+            let source = unmanagedDefaultASCII.takeRetainedValue()
+            let sourceID = propertyString(for: source, key: kTISPropertyInputSourceID)
+            let languages = propertyStrings(for: source, key: kTISPropertyInputSourceLanguages)
+            let category = propertyString(for: source, key: kTISPropertyInputSourceCategory)
+            let isSelectable = propertyBool(for: source, key: kTISPropertyInputSourceIsSelectCapable)
+            if isSelectable && !TextInjectorSupport.isLikelyCJKInputSource(
+                id: sourceID,
+                languages: languages,
+                category: category
+            ) {
+                cachedASCIIInputSource = source
+                return source
+            }
+        }
+
         let preferredIDs = [
             "com.apple.keylayout.ABC",
             "com.apple.keylayout.US"
@@ -275,12 +349,17 @@ final class TextInjector {
 
         for sourceID in preferredIDs {
             if let source = findInputSource(byID: sourceID) {
+                cachedASCIIInputSource = source
                 return source
             }
         }
 
+        guard let keyboardCategory = kTISCategoryKeyboardInputSource else {
+            throw TextInjectorError.asciiInputSourceUnavailable
+        }
+
         let filter = [
-            kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource!,
+            kTISPropertyInputSourceCategory as String: keyboardCategory,
             kTISPropertyInputSourceIsSelectCapable as String: true
         ] as CFDictionary
 
@@ -303,6 +382,7 @@ final class TextInjector {
                 category: category
             )
         }) {
+            cachedASCIIInputSource = source
             return source
         }
 
@@ -330,7 +410,7 @@ final class TextInjector {
             return nil
         }
 
-        return unsafeBitCast(value, to: AnyObject.self) as? String
+        return Unmanaged<AnyObject>.fromOpaque(value).takeUnretainedValue() as? String
     }
 
     private func propertyStrings(for source: TISInputSource, key: CFString) -> [String] {
@@ -338,7 +418,7 @@ final class TextInjector {
             return []
         }
 
-        return (unsafeBitCast(value, to: AnyObject.self) as? [String]) ?? []
+        return (Unmanaged<AnyObject>.fromOpaque(value).takeUnretainedValue() as? [String]) ?? []
     }
 
     private func propertyBool(for source: TISInputSource, key: CFString) -> Bool {
@@ -346,7 +426,7 @@ final class TextInjector {
             return false
         }
 
-        if let boolValue = unsafeBitCast(value, to: AnyObject.self) as? Bool {
+        if let boolValue = Unmanaged<AnyObject>.fromOpaque(value).takeUnretainedValue() as? Bool {
             return boolValue
         }
 
@@ -356,6 +436,9 @@ final class TextInjector {
     // MARK: - Keyboard Events
 
     private func makePrivateEventSource() throws -> CGEventSource {
+        if let cachedPrivateEventSource {
+            return cachedPrivateEventSource
+        }
         guard let source = CGEventSource(stateID: .privateState) else {
             throw TextInjectorError.eventSourceUnavailable
         }
@@ -364,6 +447,7 @@ final class TextInjector {
             [.permitLocalMouseEvents, .permitSystemDefinedEvents],
             state: .eventSuppressionStateSuppressionInterval
         )
+        cachedPrivateEventSource = source
         return source
     }
 

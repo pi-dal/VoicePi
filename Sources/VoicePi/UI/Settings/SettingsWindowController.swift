@@ -46,8 +46,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let homeSummaryLabel = NSTextField(labelWithString: "")
     let homeReadinessTitleLabel = NSTextField(labelWithString: "")
     let homeReadinessIconView = NSImageView()
-    let homePermissionSummaryLabel = NSTextField(labelWithString: "")
-    let homeLanguageLabel = NSTextField(labelWithString: "")
     let homeLanguageTitleLabel = NSTextField(labelWithString: "")
     let homeLanguageSubtitleLabel = NSTextField(labelWithString: "")
     let homeLanguagePopup = ThemedPopUpButton()
@@ -56,8 +54,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let homeModeShortcutLabel = NSTextField(labelWithString: "")
     let homePromptShortcutLabel = NSTextField(labelWithString: "")
     let homeProcessorShortcutLabel = NSTextField(labelWithString: "")
-    let homeASRLabel = NSTextField(labelWithString: "")
-    let homeLLMLabel = NSTextField(labelWithString: "")
     let dictionarySummaryLabel = NSTextField(labelWithString: "")
     let dictionaryPendingReviewLabel = NSTextField(labelWithString: "")
     let dictionarySearchField = NSSearchField()
@@ -75,8 +71,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var dictionarySelectedCollection: DictionaryCollectionSelection = .allTerms
     var dictionaryCollectionRowViews: [DictionaryCollectionSelection: ThemedSurfaceView] = [:]
     var dictionaryCollectionLookup: [ObjectIdentifier: DictionaryCollectionSelection] = [:]
-    let historySummaryLabel = NSTextField(labelWithString: "")
-    let historyUsageStatsLabel = NSTextField(labelWithString: "")
     let historyUsageCardsStack = NSView()
     let historyUsageDetailCard = ThemedSurfaceView(style: .card)
     let historyUsageDetailTitleLabel = NSTextField(labelWithString: "")
@@ -92,15 +86,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let historyPaginationStack = NSStackView()
 
     let shortcutRecorderField = ShortcutRecorderField()
-    let shortcutHintLabel = NSTextField(labelWithString: "")
     let cancelShortcutRecorderField = ShortcutRecorderField()
-    let cancelShortcutHintLabel = NSTextField(labelWithString: "")
     let modeShortcutRecorderField = ShortcutRecorderField()
-    let modeShortcutHintLabel = NSTextField(labelWithString: "")
     let promptShortcutRecorderField = ShortcutRecorderField()
-    let promptShortcutHintLabel = NSTextField(labelWithString: "")
     let processorShortcutRecorderField = ShortcutRecorderField()
-    let processorShortcutHintLabel = NSTextField(labelWithString: "")
     lazy var homePrimaryActionButton = StyledSettingsButton(
         title: "Start Listening",
         role: .primary,
@@ -122,11 +111,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let llmSummaryLabel = NSTextField(labelWithString: "")
     let aboutVersionLabel = NSTextField(labelWithString: "")
     let aboutBuildLabel = NSTextField(labelWithString: "")
-    let aboutAuthorLabel = NSTextField(labelWithString: "")
-    let aboutRepositoryLabel = NSTextField(labelWithString: "")
-    let aboutWebsiteLabel = NSTextField(labelWithString: "")
-    let aboutGitHubLabel = NSTextField(labelWithString: "")
-    let aboutXLabel = NSTextField(labelWithString: "")
     let aboutUpdateTitleLabel = NSTextField(labelWithString: "")
     let aboutUpdateSummaryLabel = NSTextField(labelWithString: "")
     let aboutUpdateStatusLabel = NSTextField(labelWithString: "")
@@ -162,6 +146,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let promptRulesStrictModeLabel = NSTextField(labelWithString: "")
     let promptRulesBindingCoverageLabel = NSTextField(labelWithString: "")
     let promptRulesBindingCoverageIconView = NSImageView()
+    lazy var externalProcessorDetectACPButton = StyledSettingsButton(
+        title: "Detect ACP",
+        role: .secondary,
+        target: self,
+        action: #selector(detectACPAgentsFromPage)
+    )
     lazy var externalProcessorManagerButton = StyledSettingsButton(
         title: "+ Add Processor",
         role: .secondary,
@@ -226,16 +216,56 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     weak var textPromptCharacterCountLabel: NSTextField?
     weak var textLivePreviewInputField: NSTextField?
     weak var textLivePreviewOutputLabel: NSTextField?
-    var textLivePreviewDebounceTimer: Timer?
-    var textLivePreviewInputObserver: NSObjectProtocol?
+    nonisolated(unsafe) var textLivePreviewDebounceTimer: Timer?
+    nonisolated(unsafe) var textLivePreviewInputObserver: NSObjectProtocol?
+    nonisolated(unsafe) var textLivePreviewTask: Task<Void, Never>?
+    lazy var livePreviewLLMRefiner = LLMRefiner()
+    lazy var livePreviewAppleTranslator = AppleTranslateService()
+    lazy var livePreviewExternalProcessorRunner = ExternalProcessorRunner()
+    nonisolated(unsafe) private var _livePreviewExternalProcessorRefiner: AppControllerExternalProcessorRefiner?
+    var livePreviewExternalProcessorRefiner: AppControllerExternalProcessorRefiner {
+        get {
+            if let existing = _livePreviewExternalProcessorRefiner {
+                return existing
+            }
+            let refiner = AppControllerExternalProcessorRefiner()
+            _livePreviewExternalProcessorRefiner = refiner
+            return refiner
+        }
+        set {
+            _livePreviewExternalProcessorRefiner = newValue
+        }
+    }
+    var lastTextLivePreviewFingerprint: String?
     var textLivePreviewRequestID = 0
+    var needsModelReload = false
     let asrStatusView = ConnectionFeedbackView()
     let llmStatusView = ConnectionFeedbackView()
 
-    let asrTestButton = NSButton(title: "Test Connection", target: nil, action: nil)
-    let asrSaveButton = NSButton(title: "Save", target: nil, action: nil)
-    let testButton = NSButton(title: "Test Connection", target: nil, action: nil)
-    let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    lazy var asrTestButton: NSButton = makeSecondaryActionButton(
+        title: "Test Connection",
+        action: #selector(testRemoteASRConfiguration)
+    )
+    lazy var asrSaveButton: NSButton = {
+        let button = makePrimaryActionButton(
+            title: "Save",
+            action: #selector(saveRemoteASRConfiguration)
+        )
+        button.keyEquivalent = "\r"
+        return button
+    }()
+    lazy var testButton: NSButton = makeSecondaryActionButton(
+        title: "Test Connection",
+        action: #selector(testConfiguration)
+    )
+    lazy var saveButton: NSButton = {
+        let button = makePrimaryActionButton(
+            title: "Save",
+            action: #selector(saveConfiguration)
+        )
+        button.keyEquivalent = "\r"
+        return button
+    }()
 
     var sectionButtons: [SettingsSection: NSButton] = [:]
     var asrBackendCardViews: [ASRBackendMode: ASRBackendModeChoiceView] = [:]
@@ -269,13 +299,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var historyDateFilter: HistoryListDateFilter = .allDates
     var historySortOrder: HistoryListSortOrder = .newestFirst
     var historyCurrentPage = 0
+    var cachedFilteredHistorySource: [HistoryEntry] = []
+    var cachedFilteredHistorySourceAddress: UInt = 0
+    var cachedFilteredHistoryQuery: String = ""
+    var cachedFilteredHistoryDateFilter: HistoryListDateFilter = .allDates
+    var cachedFilteredHistorySortOrder: HistoryListSortOrder = .newestFirst
+    var cachedFilteredHistoryTimestamp: Date = .distantPast
+    var cachedFilteredHistoryEntries: [HistoryEntry] = []
+    var cachedFilteredHistoryValid = false
     weak var historyDocumentContainerView: NSView?
     weak var externalProcessorManagerSelectedEntryPopup: NSPopUpButton?
     weak var externalProcessorManagerFeedbackLabel: NSTextField?
     weak var externalProcessorManagerEntriesContainer: NSStackView?
+    var detectInstalledACPAgentsProvider: () -> [DetectedACPAgent] = {
+        ACPAgentCatalog.detectInstalledAgents()
+    }
     var externalProcessorManagerNameFields: [UUID: NSTextField] = [:]
     var externalProcessorManagerKindPopups: [UUID: NSPopUpButton] = [:]
     var externalProcessorManagerExecutablePathFields: [UUID: NSTextField] = [:]
+    var externalProcessorManagerPermissionPopups: [UUID: NSPopUpButton] = [:]
+    var externalProcessorManagerModelFields: [UUID: NSTextField] = [:]
+    var externalProcessorManagerWorkingDirectoryFields: [UUID: NSTextField] = [:]
     var externalProcessorManagerEnabledSwitches: [UUID: NSSwitch] = [:]
     var externalProcessorManagerArgumentFields: [UUID: [UUID: NSTextField]] = [:]
     var shouldRefreshPermissionsOnNextWindowActivation = false
@@ -321,7 +365,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         buildUI()
         applyThemeAppearance()
-        reloadFromModel()
+        reloadFromModel(force: true)
     }
 
     @available(*, unavailable)
@@ -329,14 +373,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        textLivePreviewDebounceTimer?.invalidate()
+        textLivePreviewDebounceTimer = nil
+        textLivePreviewTask?.cancel()
+        textLivePreviewTask = nil
+        if let observer = textLivePreviewInputObserver {
+            NotificationCenter.default.removeObserver(observer)
+            textLivePreviewInputObserver = nil
+        }
+        _livePreviewExternalProcessorRefiner?.shutdownSynchronously()
+        _livePreviewExternalProcessorRefiner = nil
+    }
+
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
-        reloadFromModel()
+        reloadFromModel(force: true)
     }
 
     func show(section: SettingsSection, scrollToBottom: Bool = false) {
         if RuntimeEnvironment.isRunningTests {
-            reloadFromModel()
+            reloadFromModel(force: true)
             selectSection(section)
             if scrollToBottom {
                 scrollPage(section: section, toBottom: true)
@@ -367,7 +424,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         applyAboutUpdatePresentation()
     }
 
-    func reloadFromModel() {
+    func reloadFromModel(force: Bool = false) {
+        if !force && !RuntimeEnvironment.isRunningTests && window?.isVisible != true {
+            needsModelReload = true
+            return
+        }
+        needsModelReload = false
         applyThemeAppearance()
         loadCurrentValues()
         refreshPermissionLabels()
@@ -398,6 +460,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
+        cancelPendingTextLivePreview()
+        _livePreviewExternalProcessorRefiner?.shutdownSynchronously()
         model.closeSettings()
     }
 

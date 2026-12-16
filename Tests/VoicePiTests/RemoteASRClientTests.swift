@@ -39,6 +39,18 @@ struct RemoteASRClientTests {
                 backend: .remoteVolcengineASR
             ).absoluteString == "https://ark.cn-beijing.volces.com/api/v3/audio/transcriptions"
         )
+        #expect(
+            RemoteASRClient.transcriptionsEndpoint(
+                from: URL(string: "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel")!,
+                backend: .remoteVolcengineASR
+            ).absoluteString == "https://openspeech.bytedance.com/api/v3/audio/transcriptions"
+        )
+        #expect(
+            RemoteASRClient.transcriptionsEndpoint(
+                from: URL(string: "ws://openspeech.bytedance.com/api/v3/sauc/bigmodel_async")!,
+                backend: .remoteVolcengineASR
+            ).absoluteString == "http://openspeech.bytedance.com/api/v3/audio/transcriptions"
+        )
     }
 
     @Test

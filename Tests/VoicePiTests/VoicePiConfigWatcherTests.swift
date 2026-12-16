@@ -134,6 +134,29 @@ struct VoicePiConfigWatcherTests {
 
         #expect(counter.value >= 1)
     }
+
+    @Test
+    func suppressedWindowIgnoresLocalWritesWithoutFiringCallback() async throws {
+        let fixture = try VoicePiConfigWatcherFixture()
+        defer { fixture.cleanup() }
+
+        let counter = ThreadSafeCounter()
+        let watcher = VoicePiConfigWatcher(
+            urls: [fixture.configFileURL],
+            debounceInterval: 0.05,
+            onChange: {
+                counter.increment()
+            }
+        )
+        try watcher.start()
+        defer { watcher.stop() }
+
+        watcher.suppressEvents(for: 0.35)
+        try "language = \"en-US\"\n".write(to: fixture.configFileURL, atomically: true, encoding: .utf8)
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(counter.value == 0)
+    }
 }
 
 private struct VoicePiConfigWatcherFixture {

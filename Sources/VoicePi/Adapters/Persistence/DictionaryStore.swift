@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum DictionaryStoreError: LocalizedError, Equatable {
@@ -53,11 +54,22 @@ protocol DictionaryStoring {
 }
 
 final class DictionaryStore: DictionaryStoring {
+    private struct FileStatFingerprint: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let mtimeSeconds: Int
+        let mtimeNanoseconds: Int
+    }
+
     private let dictionaryFileURL: URL
     private let suggestionsFileURL: URL
     private let fileManager: FileManager
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private var cachedDictionary: (fingerprint: FileStatFingerprint, document: DictionaryDocument)?
+    private var cachedSuggestions: (fingerprint: FileStatFingerprint, document: DictionarySuggestionDocument)?
+    private var ensuredDirectoryPaths: Set<String> = []
 
     init(
         dictionaryFileURL: URL,
@@ -97,27 +109,55 @@ final class DictionaryStore: DictionaryStoring {
     var configuredSuggestionsFileURL: URL { suggestionsFileURL }
 
     func loadDictionary() throws -> DictionaryDocument {
-        try loadDocument(
+        if let cached = cachedDictionary,
+           let currentFingerprint = statFingerprint(for: dictionaryFileURL),
+           currentFingerprint == cached.fingerprint {
+            return cached.document
+        }
+        let document = try loadDocument(
             at: dictionaryFileURL,
             fallback: DictionaryDocument(),
             saveFallback: saveDictionary
         )
+        if let fingerprint = statFingerprint(for: dictionaryFileURL) {
+            cachedDictionary = (fingerprint, document)
+        }
+        return document
     }
 
     func saveDictionary(_ document: DictionaryDocument) throws {
         try saveDocument(document, to: dictionaryFileURL)
+        if let fingerprint = statFingerprint(for: dictionaryFileURL) {
+            cachedDictionary = (fingerprint, document)
+        } else {
+            cachedDictionary = nil
+        }
     }
 
     func loadSuggestions() throws -> DictionarySuggestionDocument {
-        try loadDocument(
+        if let cached = cachedSuggestions,
+           let currentFingerprint = statFingerprint(for: suggestionsFileURL),
+           currentFingerprint == cached.fingerprint {
+            return cached.document
+        }
+        let document = try loadDocument(
             at: suggestionsFileURL,
             fallback: DictionarySuggestionDocument(),
             saveFallback: saveSuggestions
         )
+        if let fingerprint = statFingerprint(for: suggestionsFileURL) {
+            cachedSuggestions = (fingerprint, document)
+        }
+        return document
     }
 
     func saveSuggestions(_ document: DictionarySuggestionDocument) throws {
         try saveDocument(document, to: suggestionsFileURL)
+        if let fingerprint = statFingerprint(for: suggestionsFileURL) {
+            cachedSuggestions = (fingerprint, document)
+        } else {
+            cachedSuggestions = nil
+        }
     }
 
     func removeSuggestion(id: UUID) throws -> DictionarySuggestionDocument {
@@ -134,11 +174,13 @@ final class DictionaryStore: DictionaryStoring {
         }
 
         let suggestion = suggestionsDocument.suggestions.remove(at: index)
-        try saveSuggestions(suggestionsDocument)
 
+        // Persist the updated dictionary BEFORE removing the pending suggestion so a failed
+        // dictionary write can never silently drop an approved suggestion.
         var dictionaryDocument = try loadDictionary()
         mergeApprovedSuggestion(suggestion, into: &dictionaryDocument)
         try saveDictionary(dictionaryDocument)
+        try saveSuggestions(suggestionsDocument)
 
         return DictionaryApprovalResult(
             approvedSuggestion: suggestion,
@@ -164,13 +206,17 @@ final class DictionaryStore: DictionaryStoring {
 
         let now = Date()
         if let existingIndex = dictionaryDocument.entries.firstIndex(where: { entry in
-            let existingTerms = [entry.canonical] + entry.aliases
-            let normalizedExisting = Set(
-                existingTerms
-                    .map(DictionaryNormalization.normalized)
-                    .filter { !$0.isEmpty }
-            )
-            return !normalizedExisting.isDisjoint(with: normalizedSuggestedTerms)
+            let normalizedCanonical = DictionaryNormalization.normalized(entry.canonical)
+            if !normalizedCanonical.isEmpty && normalizedSuggestedTerms.contains(normalizedCanonical) {
+                return true
+            }
+            for alias in entry.aliases {
+                let normalizedAlias = DictionaryNormalization.normalized(alias)
+                if !normalizedAlias.isEmpty && normalizedSuggestedTerms.contains(normalizedAlias) {
+                    return true
+                }
+            }
+            return false
         }) {
             var existing = dictionaryDocument.entries[existingIndex]
             let mergedAliases = existing.aliases + suggestion.proposedAliases + [suggestion.originalFragment]
@@ -212,11 +258,33 @@ final class DictionaryStore: DictionaryStoring {
     }
 
     private func saveDocument<T: Codable>(_ document: T, to url: URL) throws {
-        if let directory = url.deletingLastPathComponent().standardizedFileURL as URL? {
+        let directory = url.deletingLastPathComponent().standardizedFileURL
+        if !ensuredDirectoryPaths.contains(directory.path) {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            ensuredDirectoryPaths.insert(directory.path)
         }
 
         let data = try encoder.encode(document)
-        try data.write(to: url, options: .atomic)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // Directory may have been removed externally; recreate once and retry.
+            ensuredDirectoryPaths.remove(directory.path)
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            ensuredDirectoryPaths.insert(directory.path)
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func statFingerprint(for url: URL) -> FileStatFingerprint? {
+        var st = stat()
+        guard stat(url.path, &st) == 0 else { return nil }
+        return FileStatFingerprint(
+            device: st.st_dev,
+            inode: st.st_ino,
+            size: st.st_size,
+            mtimeSeconds: st.st_mtimespec.tv_sec,
+            mtimeNanoseconds: st.st_mtimespec.tv_nsec
+        )
     }
 }

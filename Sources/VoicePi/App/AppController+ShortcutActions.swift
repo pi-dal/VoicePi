@@ -17,13 +17,17 @@ extension AppController {
     func cyclePostProcessingModeFromShortcut() {
         model.cyclePostProcessingMode()
         let autoHideDelay: UInt64? = modeCycleSessionActive ? nil : 1_100_000_000
+        let promptTitle = model.resolvedPromptPreset().title
         floatingPanelController.showModeSwitch(
             modeTitle: model.postProcessingMode.title,
-            refinementPromptTitle: model.resolvedPromptPreset().title,
+            refinementPromptTitle: promptTitle,
             autoHideDelayNanoseconds: autoHideDelay
         )
+        let modeDisplayTitle = model.postProcessingMode == .refinement
+            ? "\(model.postProcessingMode.title) (\(promptTitle))"
+            : model.postProcessingMode.title
         statusBarController?.refreshAll()
-        statusBarController?.setTransientStatus("Text processing: \(model.modeDisplayTitle(for: model.postProcessingMode))")
+        statusBarController?.setTransientStatus("Text processing: \(modeDisplayTitle)")
     }
 
     func cycleRefinementPromptFromShortcut() {
@@ -31,11 +35,18 @@ extension AppController {
             return
         }
 
-        let destination = promptDestinationInspector.currentDestinationContext()
-        let effectivePrompt = model.resolvedPromptPreset(for: .voicePi, destination: destination)
-        let effectivePresetID = effectivePrompt.presetID ?? PromptPreset.builtInDefaultID
-        let cycledPresetID = cycledPrompt.presetID ?? PromptPreset.builtInDefaultID
-        let didStrictBindingOverride = model.promptWorkspace.strictModeEnabled && effectivePresetID != cycledPresetID
+        let didStrictBindingOverride: Bool
+        if model.promptWorkspace.strictModeEnabled && model.promptWorkspace.hasUserDestinationBindings {
+            let destination = promptDestinationInspector.currentDestinationContext { bundleID in
+                model.shouldQueryWebsiteHostForDestination(bundleID: bundleID)
+            }
+            let effectivePrompt = model.resolvedPromptPreset(for: .voicePi, destination: destination)
+            let effectivePresetID = effectivePrompt.presetID ?? PromptPreset.builtInDefaultID
+            let cycledPresetID = cycledPrompt.presetID ?? PromptPreset.builtInDefaultID
+            didStrictBindingOverride = effectivePresetID != cycledPresetID
+        } else {
+            didStrictBindingOverride = false
+        }
         let statusPrefix = didStrictBindingOverride ? "Prompt default" : "Prompt"
 
         floatingPanelController.showModeSwitch(
@@ -153,7 +164,7 @@ extension AppController {
                     return
                 }
 
-                try? await Task.sleep(nanoseconds: 16_000_000)
+                try? await Task.sleep(nanoseconds: 33_000_000)
             }
             self.modeCycleRepeatTask = nil
         }

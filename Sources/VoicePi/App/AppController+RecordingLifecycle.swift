@@ -15,11 +15,25 @@ extension AppController {
             return
         }
 
+        // Only inspect Accessibility selection when starting a fresh normal press —
+        // never pay synchronous AX IPC on stop press, while processing, or while already starting.
+        let needsSelectionCheck = !speechRecorder.isRecording
+            && !isStartingRecording
+            && !isProcessingRelease
+            && workflowOverride == nil
+        let initialSnapshot: EditableTextTargetSnapshot? = needsSelectionCheck
+            ? editableTextTargetInspector.currentSnapshot(scope: .selectionCapture)
+            : nil
+        let frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let confirmedSelectionForRewrite = initialSnapshot.map {
+            rewriteSelectionAnchor(from: $0, sourceApplicationBundleID: frontmostBundleID) != nil
+        } ?? false
+
         switch Self.pressAction(
             isRecording: speechRecorder.isRecording,
             isStartingRecording: isStartingRecording,
             isProcessingRelease: isProcessingRelease,
-            hasConfirmedSelectionForRewrite: hasConfirmedSelectionForRewrite(),
+            hasConfirmedSelectionForRewrite: confirmedSelectionForRewrite,
             workflowOverride: workflowOverride
         ) {
         case .ignore:
@@ -31,7 +45,7 @@ extension AppController {
             cancelProcessingAndHideOverlay()
             return
         case .startSelectionRewrite:
-            beginSelectionRewriteFromCurrentSelection()
+            beginSelectionRewriteFromCurrentSelection(preCapturedSnapshot: initialSnapshot)
             return
         case .startRecording:
             break
@@ -44,12 +58,22 @@ extension AppController {
             refinementProvider: model.refinementProvider,
             override: workflowOverride
         )
-        activeCapturedSourceSnapshot = Self.capturedSourceSnapshot(
-            workflow: captureWorkflow,
-            workflowOverride: workflowOverride,
-            targetSnapshot: editableTextTargetInspector.currentSnapshot(),
-            sourceApplicationBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        )
+        let needsSourceSnapshot = captureWorkflow.refinementProvider == .externalProcessor
+            || workflowOverride == .externalProcessorShortcut
+        let sourceTargetSnapshot: EditableTextTargetSnapshot?
+        if needsSourceSnapshot {
+            sourceTargetSnapshot = initialSnapshot ?? editableTextTargetInspector.currentSnapshot(scope: .withoutBounds)
+        } else {
+            sourceTargetSnapshot = nil
+        }
+        activeCapturedSourceSnapshot = sourceTargetSnapshot.flatMap {
+            Self.capturedSourceSnapshot(
+                workflow: captureWorkflow,
+                workflowOverride: workflowOverride,
+                targetSnapshot: $0,
+                sourceApplicationBundleID: frontmostBundleID
+            )
+        }
         activeRecordingStartedAt = nil
         activeFloatingRefiningPresentationStartedAt = nil
         activeRecordingLatencyTrace = RecordingLatencyTrace()
@@ -60,6 +84,11 @@ extension AppController {
         clearResultReviewState()
         statusBarController?.setTransientStatus(nil)
         inputFallbackPanelController.hide()
+
+        if captureWorkflow.postProcessingMode != .disabled
+            && (captureWorkflow.postProcessingMode == .translation || captureWorkflow.refinementProvider == .llm) {
+            llmRefiner.prewarmConnection(for: model.llmConfiguration)
+        }
 
         recordingStartupTask?.cancel()
         recordingStartupTask = Task { @MainActor [weak self] in
@@ -145,7 +174,7 @@ extension AppController {
             existingSnapshot: activeCapturedSourceSnapshot,
             workflow: workflow,
             workflowOverride: workflowOverride,
-            targetSnapshot: editableTextTargetInspector.currentSnapshot(),
+            targetSnapshot: editableTextTargetInspector.currentSnapshot(scope: .withoutBounds),
             sourceApplicationBundleID: sourceApplicationBundleID,
             fallbackSelectedText: fallbackSelectedText
         )
@@ -170,7 +199,7 @@ extension AppController {
         }
 
         let pasteboard = NSPasteboard.general
-        let originalItems = capturePasteboardItems(from: pasteboard)
+        let originalSnapshot = PasteboardSnapshot.capture(from: pasteboard)
         let originalChangeCount = pasteboard.changeCount
 
         do {
@@ -182,46 +211,20 @@ extension AppController {
                 try await Task.sleep(for: .milliseconds(10))
             }
 
-            let copiedText = pasteboard.changeCount == originalChangeCount
-                ? nil
-                : pasteboard.string(forType: .string)
-            restorePasteboardItems(originalItems, to: pasteboard)
+            let didCopyNewContent = pasteboard.changeCount != originalChangeCount
+            let copiedText = didCopyNewContent
+                ? pasteboard.string(forType: .string)
+                : nil
+            if didCopyNewContent {
+                originalSnapshot.restore(to: pasteboard)
+            }
             return ExternalProcessorSourceSnapshotSupport.normalizedSourceText(copiedText ?? "")
         } catch {
-            restorePasteboardItems(originalItems, to: pasteboard)
+            if pasteboard.changeCount != originalChangeCount {
+                originalSnapshot.restore(to: pasteboard)
+            }
             return nil
         }
-    }
-
-    static func capturePasteboardItems(from pasteboard: NSPasteboard) -> [NSPasteboardItem]? {
-        pasteboard.pasteboardItems?.compactMap { item in
-            let copy = NSPasteboardItem()
-            var copiedAnyType = false
-
-            for type in item.types {
-                if let data = item.data(forType: type) {
-                    copy.setData(data, forType: type)
-                    copiedAnyType = true
-                } else if let string = item.string(forType: type) {
-                    copy.setString(string, forType: type)
-                    copiedAnyType = true
-                } else if let propertyList = item.propertyList(forType: type) {
-                    copy.setPropertyList(propertyList, forType: type)
-                    copiedAnyType = true
-                }
-            }
-
-            return copiedAnyType ? copy : nil
-        }
-    }
-
-    static func restorePasteboardItems(
-        _ items: [NSPasteboardItem]?,
-        to pasteboard: NSPasteboard
-    ) {
-        pasteboard.clearContents()
-        guard let items, !items.isEmpty else { return }
-        _ = pasteboard.writeObjects(items)
     }
 
     static func simulateCommandCopy(keyPressInterval: Duration) async throws {
@@ -249,8 +252,12 @@ extension AppController {
 
         if isStartingRecording {
             if model.asrBackend.usesRealtimeStreaming {
+                recordingStartupTask?.cancel()
+                recordingStartupTask = nil
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    await self.realtimeAudioFramePump?.finishAndDrain()
+                    self.realtimeAudioFramePump = nil
                     await self.realtimeASRSessionCoordinator.cancelConnecting()
                     self.speechRecorder.cancelImmediately()
                     self.finishActiveRecordingLatency(.cancelled)
@@ -263,10 +270,9 @@ extension AppController {
                 return
             }
 
+            let startupTask = recordingStartupTask
             Task { @MainActor [weak self] in
-                while let self, self.isStartingRecording {
-                    try? await Task.sleep(nanoseconds: 30_000_000)
-                }
+                await startupTask?.value
                 self?.endRecordingAndInject()
             }
             return
@@ -284,6 +290,10 @@ extension AppController {
 
             self.markActiveRecordingLatency(.stopRequested)
             let localTranscript = await self.speechRecorder.stopRecording()
+            if let framePump = self.realtimeAudioFramePump {
+                await framePump.finishAndDrain()
+                self.realtimeAudioFramePump = nil
+            }
             let recordingDurationMilliseconds = self.consumeCurrentRecordingDurationMilliseconds()
             guard !Task.isCancelled, self.isProcessingRelease else { return }
 
@@ -320,7 +330,11 @@ extension AppController {
             self.markActiveRecordingLatency(.refinementCompleted)
             guard !Task.isCancelled, self.isProcessingRelease else { return }
 
-            let didSucceed = await self.externalProcessorRefiner.didSucceedOnLastInvocation
+            let usesExternalProcessor = workflow.refinementProvider == .externalProcessor
+                || self.activeRecordingWorkflowOverride == .externalProcessorShortcut
+            let didSucceed = usesExternalProcessor
+                ? await self.externalProcessorRefiner.didSucceedOnLastInvocation
+                : false
             let failureAction = Self.postProcessingFailureAction(
                 workflowOverride: self.activeRecordingWorkflowOverride,
                 didExternalProcessorSucceed: didSucceed
@@ -352,7 +366,8 @@ extension AppController {
                 self.finishActiveRecordingLatency(.failed(failureMessage))
                 self.floatingPanelController.hide()
             } else {
-                let targetSnapshot = self.editableTextTargetInspector.currentSnapshot()
+                // Only editability and target identity are needed on stop-to-delivery (zero document/selection AX IPC).
+                let targetSnapshot = self.editableTextTargetInspector.currentSnapshot(scope: .targetIdentityOnly)
                 switch Self.transcriptDeliveryRoute(
                     for: finalText,
                     targetInspection: targetSnapshot.inspection
@@ -377,11 +392,18 @@ extension AppController {
                             targetSnapshot: targetSnapshot,
                             injectionRecord: injectionRecord
                         )
-                        let resolvedPrompt = self.resolvedRefinementPrompt(for: workflow)
+                        let resolvedPromptPresetID: String?
+                        if let cachedPresetID = self.lastResolvedRefinementPromptPresetID {
+                            resolvedPromptPresetID = cachedPresetID
+                        } else if workflow.postProcessingMode == .refinement && workflow.refinementProvider == .llm {
+                            resolvedPromptPresetID = self.resolvedRefinementPrompt(for: workflow)?.presetID
+                        } else {
+                            resolvedPromptPresetID = nil
+                        }
                         self.startRecentInsertionRewriteTracking(
                             rawTranscript: captured,
                             insertedText: injectionRecord.text,
-                            appliedPromptPresetID: resolvedPrompt?.presetID,
+                            appliedPromptPresetID: resolvedPromptPresetID,
                             targetSnapshot: targetSnapshot,
                             sourceApplicationBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
                         )

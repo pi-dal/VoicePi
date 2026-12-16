@@ -188,4 +188,30 @@ struct EditableTextTargetInspectorTests {
             EditableTextTargetFallbackResolver.bestCandidate(in: candidates)?.role == kAXTextAreaRole as String
         )
     }
+
+    @Test
+    func lazySelectionSkipsFallbackProbesWhenDirectSelectionOrCaretIsKnown() {
+        var fallbackProbeCalls = 0
+        let direct = EditableTextTargetInspector.resolveSelectedText(
+            textValue: "Hello VoicePi",
+            range: NSRange(location: 6, length: 7),
+            preferredSelectedText: "VoicePi",
+            fallbackRangeStrings: { fallbackProbeCalls += 1; return [] },
+            fallbackMarkerText: { fallbackProbeCalls += 1; return nil },
+            fallbackChildrenText: { fallbackProbeCalls += 1; return [] }
+        )
+        #expect(direct == "VoicePi")
+        #expect(fallbackProbeCalls == 0)
+
+        let caretOnly = EditableTextTargetInspector.resolveSelectedText(
+            textValue: "Hello VoicePi",
+            range: NSRange(location: 5, length: 0),
+            preferredSelectedText: "",
+            fallbackRangeStrings: { fallbackProbeCalls += 1; return [] },
+            fallbackMarkerText: { fallbackProbeCalls += 1; return nil },
+            fallbackChildrenText: { fallbackProbeCalls += 1; return [] }
+        )
+        #expect(caretOnly == nil)
+        #expect(fallbackProbeCalls == 0)
+    }
 }

@@ -16,11 +16,108 @@ final class AppController: NSObject {
     let cancelShortcutAction = ShortcutActionController()
     let speechRecorder = SpeechRecorder(localeIdentifier: SupportedLanguage.default.localeIdentifier)
     let floatingPanelController = FloatingPanelController()
-    let inputFallbackPanelController = InputFallbackPanelController()
-    let externalProcessorResultPanelController = ExternalProcessorResultPanelController()
-    let resultReviewPanelController = ResultReviewPanelController()
-    let selectionRegenerateHintController = SelectionRegenerateHintController()
-    let dictionarySuggestionToastController = DictionarySuggestionToastController()
+    private var _inputFallbackPanelController: InputFallbackPanelController?
+    private var _externalProcessorResultPanelController: ExternalProcessorResultPanelController?
+    private var _resultReviewPanelController: ResultReviewPanelController?
+    private var _selectionRegenerateHintController: SelectionRegenerateHintController?
+    private var _dictionarySuggestionToastController: DictionarySuggestionToastController?
+
+    var inputFallbackPanelController: InputFallbackPanelController {
+        if let existing = _inputFallbackPanelController { return existing }
+        let controller = InputFallbackPanelController()
+        controller.applyInterfaceTheme(model.interfaceTheme)
+        controller.onCopySuccess = { [weak self] in
+            self?.statusBarController?.setTransientStatus("Copied")
+        }
+        _inputFallbackPanelController = controller
+        return controller
+    }
+
+    var externalProcessorResultPanelController: ExternalProcessorResultPanelController {
+        if let existing = _externalProcessorResultPanelController { return existing }
+        let controller = ExternalProcessorResultPanelController()
+        controller.applyInterfaceTheme(model.interfaceTheme)
+        controller.onInsertRequested = { [weak self] text in
+            Task { @MainActor [weak self] in
+                self?.insertExternalProcessorResultText(text)
+            }
+        }
+        controller.onCopyRequested = { [weak self] _ in
+            self?.statusBarController?.setTransientStatus("Copied")
+        }
+        controller.onRetryRequested = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.retryExternalProcessorResultText()
+            }
+        }
+        controller.onDismissRequested = { [weak self] in
+            self?.dismissExternalProcessorResultPanel()
+        }
+        _externalProcessorResultPanelController = controller
+        return controller
+    }
+
+    var resultReviewPanelController: ResultReviewPanelController {
+        if let existing = _resultReviewPanelController { return existing }
+        let controller = ResultReviewPanelController()
+        controller.applyInterfaceTheme(model.interfaceTheme)
+        controller.onInsertRequested = { [weak self] text in
+            Task { @MainActor [weak self] in
+                self?.insertReviewedText(text)
+            }
+        }
+        controller.onCopyRequested = { [weak self] _ in
+            self?.statusBarController?.setTransientStatus("Copied")
+        }
+        controller.onPromptSelectionChanged = { [weak self] presetID in
+            self?.updateResultReviewPromptSelection(presetID)
+        }
+        controller.onRetryRequested = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.retryReviewedText()
+            }
+        }
+        controller.onDismissRequested = { [weak self] in
+            self?.dismissResultReviewPanel()
+        }
+        _resultReviewPanelController = controller
+        return controller
+    }
+
+    var selectionRegenerateHintController: SelectionRegenerateHintController {
+        if let existing = _selectionRegenerateHintController { return existing }
+        let controller = SelectionRegenerateHintController()
+        controller.applyInterfaceTheme(model.interfaceTheme)
+        controller.onPrimaryAction = { [weak self] payload in
+            Task { @MainActor [weak self] in
+                self?.openRecentInsertionReviewFromHint(payload)
+            }
+        }
+        _selectionRegenerateHintController = controller
+        return controller
+    }
+
+    var dictionarySuggestionToastController: DictionarySuggestionToastController {
+        if let existing = _dictionarySuggestionToastController { return existing }
+        let controller = DictionarySuggestionToastController()
+        controller.applyInterfaceTheme(model.interfaceTheme)
+        controller.onApprove = { [weak self] suggestion in
+            guard let self else { return }
+            self.model.approveDictionarySuggestion(id: suggestion.id)
+            self.statusBarController?.refreshAll()
+            self.statusBarController?.setTransientStatus("Approved dictionary suggestion")
+        }
+        controller.onReview = { [weak self] _ in
+            guard let self else { return }
+            self.statusBarController?.showSettingsWindow(section: .dictionary)
+            self.statusBarController?.setTransientStatus("Open Dictionary suggestions in Settings")
+        }
+        controller.onDismiss = { [weak self] _ in
+            self?.statusBarController?.setTransientStatus("Suggestion kept for later review")
+        }
+        _dictionarySuggestionToastController = controller
+        return controller
+    }
     let llmRefiner = LLMRefiner()
     let externalProcessorRefiner = AppControllerExternalProcessorRefiner()
     let appleTranslateService = AppleTranslateService()
@@ -30,7 +127,7 @@ final class AppController: NSObject {
     let postInjectionLearningCoordinator = PostInjectionLearningCoordinator()
     let updateChecker = GitHubReleaseUpdateChecker()
     let homebrewInstallationDetector = HomebrewInstallationDetector()
-    let permissionGuidanceFlow = PermissionGuidanceFlow()
+    lazy var permissionGuidanceFlow = PermissionGuidanceFlow()
     let appDefaults = UserDefaults.standard
     let promptDestinationInspector = PromptDestinationInspector()
     let editableTextTargetInspector: EditableTextTargetInspecting = EditableTextTargetInspector()
@@ -46,11 +143,13 @@ final class AppController: NSObject {
     var cancellables: Set<AnyCancellable> = []
     var isStartingRecording = false {
         didSet {
+            guard oldValue != isStartingRecording else { return }
             refreshCancelShortcutMonitorState()
         }
     }
     var isProcessingRelease = false {
         didSet {
+            guard oldValue != isProcessingRelease else { return }
             refreshCancelShortcutMonitorState()
         }
     }
@@ -77,18 +176,19 @@ final class AppController: NSObject {
     var activeRecordingStartedAt: Date?
     var activeRecordingLatencyTrace: RecordingLatencyTrace?
     var activeFloatingRefiningPresentationStartedAt: Date?
+    var lastResolvedRefinementPromptPresetID: String?
     var externalProcessorResultRetryTask: Task<Void, Never>?
+    var pendingInsertTask: Task<Void, Never>?
     var realtimeOverlayUpdateGate = RealtimeOverlayUpdateGate()
     var realtimeAudioFramePump: RealtimeAudioFramePump?
     var configWatcher: VoicePiConfigWatcher?
+    private var watchedConfigPaths: VoicePiConfigPaths?
 
     lazy var recordingSessionCoordinator = RecordingSessionCoordinator()
-    lazy var permissionBootstrapCoordinator = PermissionBootstrapCoordinator()
     lazy var reviewPanelCoordinator = ReviewPanelCoordinator()
 
     func start() {
         recordingSessionCoordinator.configure(with: self)
-        permissionBootstrapCoordinator.configure(with: self)
         reviewPanelCoordinator.configure(with: self)
 
         let debugSettingsCapture = Self.debugSettingsCaptureConfiguration()
@@ -97,78 +197,20 @@ final class AppController: NSObject {
         }
 
         floatingPanelController.applyInterfaceTheme(model.interfaceTheme)
-        inputFallbackPanelController.applyInterfaceTheme(model.interfaceTheme)
-        externalProcessorResultPanelController.applyInterfaceTheme(model.interfaceTheme)
-        resultReviewPanelController.applyInterfaceTheme(model.interfaceTheme)
-        selectionRegenerateHintController.applyInterfaceTheme(model.interfaceTheme)
-        dictionarySuggestionToastController.applyInterfaceTheme(model.interfaceTheme)
-        inputFallbackPanelController.onCopySuccess = { [weak self] in
-            self?.statusBarController?.setTransientStatus("Copied")
-        }
-        externalProcessorResultPanelController.onInsertRequested = { [weak self] text in
-            Task { @MainActor [weak self] in
-                self?.insertExternalProcessorResultText(text)
-            }
-        }
-        externalProcessorResultPanelController.onCopyRequested = { [weak self] _ in
-            self?.statusBarController?.setTransientStatus("Copied")
-        }
-        externalProcessorResultPanelController.onRetryRequested = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.retryExternalProcessorResultText()
-            }
-        }
-        externalProcessorResultPanelController.onDismissRequested = { [weak self] in
-            self?.dismissExternalProcessorResultPanel()
-        }
-        resultReviewPanelController.onInsertRequested = { [weak self] text in
-            Task { @MainActor [weak self] in
-                self?.insertReviewedText(text)
-            }
-        }
-        resultReviewPanelController.onCopyRequested = { [weak self] _ in
-            self?.statusBarController?.setTransientStatus("Copied")
-        }
-        resultReviewPanelController.onPromptSelectionChanged = { [weak self] presetID in
-            self?.updateResultReviewPromptSelection(presetID)
-        }
-        resultReviewPanelController.onRetryRequested = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.retryReviewedText()
-            }
-        }
-        resultReviewPanelController.onDismissRequested = { [weak self] in
-            self?.dismissResultReviewPanel()
-        }
-        selectionRegenerateHintController.onPrimaryAction = { [weak self] payload in
-            Task { @MainActor [weak self] in
-                self?.openRecentInsertionReviewFromHint(payload)
-            }
-        }
-        dictionarySuggestionToastController.onApprove = { [weak self] suggestion in
-            guard let self else { return }
-            self.model.approveDictionarySuggestion(id: suggestion.id)
-            self.statusBarController?.refreshAll()
-            self.statusBarController?.setTransientStatus("Approved dictionary suggestion")
-        }
-        dictionarySuggestionToastController.onReview = { [weak self] _ in
-            guard let self else { return }
-            self.statusBarController?.showSettingsWindow(section: .dictionary)
-            self.statusBarController?.setTransientStatus("Open Dictionary suggestions in Settings")
-        }
-        dictionarySuggestionToastController.onDismiss = { [weak self] _ in
-            self?.statusBarController?.setTransientStatus("Suggestion kept for later review")
-        }
         model.$interfaceTheme
+            .removeDuplicates()
             .sink { [weak self] theme in
                 self?.floatingPanelController.applyInterfaceTheme(theme)
-                self?.inputFallbackPanelController.applyInterfaceTheme(theme)
-                self?.externalProcessorResultPanelController.applyInterfaceTheme(theme)
-                self?.resultReviewPanelController.applyInterfaceTheme(theme)
-                self?.selectionRegenerateHintController.applyInterfaceTheme(theme)
-                self?.dictionarySuggestionToastController.applyInterfaceTheme(theme)
+                self?._inputFallbackPanelController?.applyInterfaceTheme(theme)
+                self?._externalProcessorResultPanelController?.applyInterfaceTheme(theme)
+                self?._resultReviewPanelController?.applyInterfaceTheme(theme)
+                self?._selectionRegenerateHintController?.applyInterfaceTheme(theme)
+                self?._dictionarySuggestionToastController?.applyInterfaceTheme(theme)
             }
             .store(in: &cancellables)
+        model.onLocalConfigWrite = { [weak self] in
+            self?.configWatcher?.suppressEvents(for: 0.45)
+        }
 
         speechRecorder.delegate = self
         recordingShortcutAction.onPress = { [weak self] in
@@ -252,25 +294,37 @@ final class AppController: NSObject {
         pendingErrorHideTask?.cancel()
         postInjectionLearningTask?.cancel()
         resultReviewRetryTask?.cancel()
+        processingTask?.cancel()
+        externalProcessorResultRetryTask?.cancel()
+        pendingInsertTask?.cancel()
         postInjectionLearningTask = nil
         postInjectionLearningRunRegistry.clear()
         resultReviewRetryTask = nil
+        processingTask = nil
+        externalProcessorResultRetryTask = nil
+        pendingInsertTask = nil
         refinementReviewSession = nil
-        dictionarySuggestionToastController.hide()
-        selectionRegenerateHintController.hide()
-        resultReviewPanelController.hide()
+        externalProcessorResultSession = nil
+        floatingPanelController.hide()
+        _inputFallbackPanelController?.hide()
+        _externalProcessorResultPanelController?.hide()
+        _dictionarySuggestionToastController?.hide()
+        _selectionRegenerateHintController?.hide()
+        _resultReviewPanelController?.hide()
         modeCycleRepeatTask?.cancel()
         startupHotkeyBootstrapTask?.cancel()
         modeCycleRepeatTask = nil
         startupHotkeyBootstrapTask = nil
         configWatcher?.stop()
         configWatcher = nil
+        watchedConfigPaths = nil
         recordingShortcutAction.stop()
         modeCycleShortcutAction.stop()
         promptCycleShortcutAction.stop()
         processorShortcutAction.stop()
         cancelShortcutAction.stop()
         recordingStartupTask?.cancel()
+        externalProcessorRefiner.shutdownSynchronously()
 
         if speechRecorder.isRecording {
             Task { @MainActor [weak self] in
@@ -297,10 +351,14 @@ private extension AppController {
         cancelShortcutAction.shortcut = model.cancelShortcut
     }
 
-    func startConfigWatcher() {
+    func startConfigWatcher(forceRestart: Bool = false) {
+        let paths = model.configStore.resolvedPaths(for: model.activeFileConfiguration)
+        if !forceRestart, configWatcher != nil, watchedConfigPaths == paths {
+            return
+        }
+
         configWatcher?.stop()
         do {
-            let paths = model.configStore.resolvedPaths(for: model.activeFileConfiguration)
             let watcher = VoicePiConfigWatcher(paths: paths) { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.handleExternalConfigReload()
@@ -308,7 +366,9 @@ private extension AppController {
             }
             try watcher.start()
             configWatcher = watcher
+            watchedConfigPaths = paths
         } catch {
+            watchedConfigPaths = nil
             model.presentError("Config watcher failed: \(error.localizedDescription)")
         }
     }
@@ -317,6 +377,6 @@ private extension AppController {
         model.reloadFromConfigStore()
         syncShortcutControllersFromModel()
         statusBarController?.refreshAll()
-        startConfigWatcher()
+        startConfigWatcher(forceRestart: false)
     }
 }

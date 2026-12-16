@@ -47,4 +47,22 @@ struct AppUpdateReleaseNotesRendererTests {
         let link = try #require(rendered.attribute(.link, at: urlLocation, effectiveRange: nil) as? URL)
         #expect(link.absoluteString == "https://example.com/release")
     }
+
+    @Test
+    func rendererHandlesPlainTextLinesWithoutMarkdownOverhead() {
+        let rendered = AppUpdateReleaseNotesRenderer.attributedString(
+            from: """
+            ## Fixed
+
+            - Reduced recording stop latency.
+            - Cleaned up settings navigation state.
+            """
+        )
+
+        let text = rendered.string
+        #expect(text.contains("Fixed"))
+        #expect(text.contains("•\tReduced recording stop latency."))
+        #expect(text.contains("•\tCleaned up settings navigation state."))
+        #expect(text.contains("Links") == false)
+    }
 }

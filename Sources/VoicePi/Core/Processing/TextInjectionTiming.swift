@@ -1,7 +1,11 @@
 import Foundation
 
 extension Duration {
+    @inline(__always)
     var wholeMilliseconds: Int {
+        if _high == 0 {
+            return Int(_low / 1_000_000_000_000_000)
+        }
         let components = components
         let secondsMilliseconds = components.seconds * 1_000
         let attosecondsMilliseconds = components.attoseconds / 1_000_000_000_000_000
@@ -16,6 +20,31 @@ struct TextInjectionTiming: Equatable {
     let postPasteSettleDelay: Duration
     let clipboardRestoreDelay: Duration
     let restoreInputSourceSettleDelay: Duration
+    let baseBlockingLatencyMilliseconds: Int
+    let inputSourceSwitchLatencyMilliseconds: Int
+
+    init(
+        inputSourceSwitchSettleDelay: Duration,
+        clipboardSettleDelay: Duration,
+        keyPressInterval: Duration,
+        postPasteSettleDelay: Duration,
+        clipboardRestoreDelay: Duration,
+        restoreInputSourceSettleDelay: Duration
+    ) {
+        self.inputSourceSwitchSettleDelay = inputSourceSwitchSettleDelay
+        self.clipboardSettleDelay = clipboardSettleDelay
+        self.keyPressInterval = keyPressInterval
+        self.postPasteSettleDelay = postPasteSettleDelay
+        self.clipboardRestoreDelay = clipboardRestoreDelay
+        self.restoreInputSourceSettleDelay = restoreInputSourceSettleDelay
+        self.baseBlockingLatencyMilliseconds =
+            clipboardSettleDelay.wholeMilliseconds
+            + keyPressInterval.wholeMilliseconds
+            + postPasteSettleDelay.wholeMilliseconds
+        self.inputSourceSwitchLatencyMilliseconds =
+            inputSourceSwitchSettleDelay.wholeMilliseconds
+            + restoreInputSourceSettleDelay.wholeMilliseconds
+    }
 
     static let `default` = TextInjectionTiming(
         // Keep the injection path responsive without collapsing the short waits
@@ -35,6 +64,7 @@ struct TextInjectionExecutionPlan: Equatable {
     let needsInputSourceSwitch: Bool
     let timing: TextInjectionTiming
 
+    @inline(__always)
     static func make(
         needsInputSourceSwitch: Bool,
         timing: TextInjectionTiming = .default
@@ -45,16 +75,9 @@ struct TextInjectionExecutionPlan: Equatable {
         )
     }
 
+    @inline(__always)
     var blockingLatencyMilliseconds: Int {
-        var total = timing.clipboardSettleDelay.wholeMilliseconds
-            + timing.keyPressInterval.wholeMilliseconds
-            + timing.postPasteSettleDelay.wholeMilliseconds
-
-        if needsInputSourceSwitch {
-            total += timing.inputSourceSwitchSettleDelay.wholeMilliseconds
-            total += timing.restoreInputSourceSettleDelay.wholeMilliseconds
-        }
-
-        return total
+        timing.baseBlockingLatencyMilliseconds
+            + (needsInputSourceSwitch ? timing.inputSourceSwitchLatencyMilliseconds : 0)
     }
 }

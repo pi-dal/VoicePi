@@ -19,6 +19,8 @@ struct DictionarySuggestionToastPayload: Equatable {
 
 @MainActor
 final class DictionarySuggestionToastController: NSWindowController {
+    private static let showTimingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+
     static let approveTitle = "Approve"
     static let reviewTitle = "Review"
     static let dismissTitle = "Dismiss"
@@ -52,6 +54,7 @@ final class DictionarySuggestionToastController: NSWindowController {
 
     private(set) var currentPayload: DictionarySuggestionToastPayload?
     private(set) var lastPresentedSessionID: UUID?
+    private var presentationGeneration: UInt64 = 0
 
     var onApprove: ((DictionarySuggestion) -> Void)?
     var onReview: ((DictionarySuggestion) -> Void)?
@@ -62,7 +65,7 @@ final class DictionarySuggestionToastController: NSWindowController {
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 130),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
-            defer: false
+            defer: true
         )
 
         panel.isFloatingPanel = true
@@ -110,6 +113,8 @@ final class DictionarySuggestionToastController: NSWindowController {
             return
         }
 
+        presentationGeneration &+= 1
+        let expectedGeneration = presentationGeneration
         currentPayload = payload
         lastPresentedSessionID = payload.sessionID
         summaryLabel.stringValue = payload.summaryText
@@ -122,6 +127,7 @@ final class DictionarySuggestionToastController: NSWindowController {
             return
         }
         if panel.isVisible {
+            panel.alphaValue = 1
             panel.orderFrontRegardless()
             return
         }
@@ -130,12 +136,18 @@ final class DictionarySuggestionToastController: NSWindowController {
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+            context.timingFunction = Self.showTimingFunction
             panel.animator().alphaValue = 1
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.presentationGeneration == expectedGeneration else { return }
+                panel.alphaValue = 1
+            }
         }
     }
 
     func hide() {
+        presentationGeneration &+= 1
         guard let panel = window else { return }
         panel.orderOut(nil)
         panel.alphaValue = 1

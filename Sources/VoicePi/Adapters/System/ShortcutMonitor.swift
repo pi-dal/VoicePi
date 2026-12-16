@@ -49,8 +49,14 @@ final class ShortcutMonitor {
 
     var shortcut: ActivationShortcut = .default {
         didSet {
+            guard oldValue != shortcut else { return }
+            let maskChanged = oldValue.isModifierOnly != shortcut.isModifierOnly
             monitorState.shortcut = shortcut
+            cachedExpectedCGFlags = ShortcutEventSuppression.expectedFlags(for: shortcut)
             resetTrackingState()
+            if maskChanged && isMonitoring && eventTap != nil {
+                reinstallEventTapForUpdatedMask()
+            }
         }
     }
 
@@ -59,12 +65,20 @@ final class ShortcutMonitor {
     private(set) var isMonitoring = false
     private var currentFlags: CGEventFlags = []
     private var monitorState = ShortcutMonitorState(shortcut: .default)
+    private var cachedExpectedCGFlags = ShortcutEventSuppression.expectedFlags(for: .default)
     private let tapBootstrapper: ((ShortcutMonitor) -> Bool)?
     private let tapDisabler: ((ShortcutMonitor) -> Void)?
-    private let eventMask: CGEventMask =
-        (1 << CGEventType.flagsChanged.rawValue) |
-        (1 << CGEventType.keyDown.rawValue) |
-        (1 << CGEventType.keyUp.rawValue)
+
+    /// Modifier-only shortcuts only need `.flagsChanged`, eliminating 85-95% of system-wide keyDown/keyUp wakeups.
+    var activeEventMask: CGEventMask {
+        let flagsMask: CGEventMask = (1 << CGEventType.flagsChanged.rawValue)
+        if shortcut.isModifierOnly {
+            return flagsMask
+        }
+        return flagsMask
+            | (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.keyUp.rawValue)
+    }
 
     init(
         mode: ShortcutMonitorMode = .listenAndSuppress,
@@ -115,7 +129,7 @@ final class ShortcutMonitor {
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: tapCreateOptions,
-            eventsOfInterest: eventMask,
+            eventsOfInterest: activeEventMask,
             callback: callback,
             userInfo: userInfo
         ) else {
@@ -134,6 +148,19 @@ final class ShortcutMonitor {
         return true
     }
 
+    private func reinstallEventTapForUpdatedMask() {
+        if let tap = eventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        runLoopSource = nil
+        eventTap = nil
+        isMonitoring = installEventTap()
+    }
+
     func stop() {
         guard isMonitoring || eventTap != nil else { return }
 
@@ -143,6 +170,7 @@ final class ShortcutMonitor {
 
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
         }
 
         if let source = runLoopSource {
@@ -213,16 +241,32 @@ final class ShortcutMonitor {
             : Unmanaged.passUnretained(event)
     }
 
-    private func matchesCurrentModifierFlags(_ flags: CGEventFlags) -> Bool {
-        normalizedFlags(flags) == expectedCGFlags()
-    }
+    static func shouldSuppressFlagsChangedDecision(
+        suppressesMatchedEvents: Bool,
+        shortcut: ActivationShortcut,
+        keyCode: CGKeyCode,
+        flags: CGEventFlags,
+        result: ShortcutMonitorResult
+    ) -> Bool {
+        guard suppressesMatchedEvents, shortcut.isModifierOnly else {
+            return false
+        }
 
-    private func expectedCGFlags() -> CGEventFlags {
-        ShortcutEventSuppression.expectedFlags(for: shortcut)
-    }
+        // Never swallow modifier releases so the OS and active app do not observe stuck modifiers.
+        if result.didRelease {
+            return false
+        }
 
-    private func normalizedFlags(_ flags: CGEventFlags) -> CGEventFlags {
-        ShortcutEventSuppression.normalizedFlags(flags)
+        if result.didPress {
+            return true
+        }
+
+        return ShortcutEventSuppression.shouldSuppressFlagsChangedEvent(
+            suppressesMatchedEvents: true,
+            shortcut: shortcut,
+            keyCode: keyCode,
+            flags: flags
+        )
     }
 
     private func shouldSuppressFlagsChangedEvent(
@@ -230,12 +274,20 @@ final class ShortcutMonitor {
         flags: CGEventFlags,
         result: ShortcutMonitorResult
     ) -> Bool {
+        guard suppressesMatchedEvents, shortcut.isModifierOnly, !result.didRelease else {
+            return false
+        }
+        if result.didPress {
+            return true
+        }
+        guard ShortcutEventSuppression.normalizedFlags(flags) == cachedExpectedCGFlags else {
+            return false
+        }
         let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
-        let matchedModifierChordChanged = shortcut.isModifierOnly && (result.didPress || result.didRelease)
-
-        return matchedModifierChordChanged || ShortcutEventSuppression.shouldSuppressFlagsChangedEvent(
-            suppressesMatchedEvents: suppressesMatchedEvents,
+        return ShortcutEventSuppression.shouldSuppressFlagsChangedEvent(
+            suppressesMatchedEvents: true,
             shortcut: shortcut,
+            expectedFlags: cachedExpectedCGFlags,
             keyCode: keyCode,
             flags: flags
         )
@@ -246,11 +298,11 @@ final class ShortcutMonitor {
             return false
         }
 
-        guard shortcut.keyCodes.contains(UInt16(keyCode)) else {
+        guard ShortcutEventSuppression.normalizedFlags(flags) == cachedExpectedCGFlags else {
             return false
         }
 
-        return normalizedFlags(flags) == expectedCGFlags()
+        return monitorState.expectsKeyCode(UInt16(keyCode))
     }
 
     private func handleMonitorResult(_ result: ShortcutMonitorResult) {

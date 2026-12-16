@@ -140,6 +140,35 @@ struct FloatingPanelControllerTests {
         #expect(lightPalette.backgroundColor == lightChrome.background)
         #expect(darkPalette.backgroundColor == darkChrome.background)
     }
+
+    @Test
+    @MainActor
+    func waveformBarsViewStaysIdleUntilAnimatingIsExplicitlyEnabled() {
+        let waveform = WaveformBarsView(frame: NSRect(x: 0, y: 0, width: 44, height: 32))
+        #expect(waveform.isAnimating == false)
+
+        waveform.setAnimating(true)
+        waveform.setAnimating(false)
+        #expect(waveform.isAnimating == false)
+    }
+
+    @Test
+    @MainActor
+    func floatingPanelPresentationGenerationAdvancesAcrossHideAndShow() {
+        let controller = FloatingPanelController()
+        let initialGeneration = controller.presentationGenerationForTesting
+
+        controller.showRecording(transcript: "hello")
+        let afterShow = controller.presentationGenerationForTesting
+        #expect(afterShow > initialGeneration)
+
+        controller.hide(immediately: true)
+        let afterHide = controller.presentationGenerationForTesting
+        #expect(afterHide > afterShow)
+
+        controller.showRefining(transcript: "refining")
+        #expect(controller.presentationGenerationForTesting > afterHide)
+    }
 }
 
 @MainActor

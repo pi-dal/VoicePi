@@ -91,25 +91,8 @@ extension AppController {
         for session: RefinementReviewSession,
         isRegenerating: Bool
     ) -> ResultReviewPanelPayload? {
-        let selectedPromptPresetID: String
-        let selectedPromptTitle: String
-        if isRegenerating,
-           let pendingPromptPresetID = session.pendingPromptPresetID,
-           let pendingPromptTitle = session.pendingPromptTitle {
-            selectedPromptPresetID = pendingPromptPresetID
-            selectedPromptTitle = pendingPromptTitle
-        } else {
-            selectedPromptPresetID = session.selectedPromptPresetID
-            selectedPromptTitle = session.selectedPromptTitle
-        }
-
-        return ResultReviewPanelPayload(
-            resultText: session.currentResultText,
-            originalText: Self.resultReviewSourceText(for: session),
-            selectedPromptPresetID: selectedPromptPresetID,
-            selectedPromptTitle: selectedPromptTitle,
-            availablePrompts: resultReviewPromptOptions(),
-            allowsInsert: true,
+        reviewPanelCoordinator.resultReviewPayload(
+            for: session,
             isRegenerating: isRegenerating
         )
     }
@@ -250,21 +233,25 @@ extension AppController {
         }
 
         resultReviewPanelController.hide()
-        Task { @MainActor [weak self] in
+        pendingInsertTask?.cancel()
+        pendingInsertTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.pendingInsertTask = nil }
             do {
                 try await self.restoreResultReviewSourceApplicationIfNeeded(
                     bundleIdentifier: sourceApplicationBundleID
                 )
+                guard !Task.isCancelled else { return }
                 try self.restoreAndValidateResultReviewSelection(session.selectionAnchor)
                 let injectionRecord = try await self.textInjector.injectAndRecord(text: text)
+                guard !Task.isCancelled else { return }
                 self.clearResultReviewState()
                 self.statusBarController?.setTransientStatus("Injected")
                 self.model.recordHistoryEntry(
                     text: text,
                     recordingDurationMilliseconds: recordingDurationMilliseconds
                 )
-                let currentSnapshot = self.editableTextTargetInspector.currentSnapshot()
+                let currentSnapshot = self.editableTextTargetInspector.currentSnapshot(scope: .targetIdentityOnly)
                 self.beginPostInjectionLearning(
                     targetSnapshot: currentSnapshot,
                     sourceApplicationOverride: sourceApplicationBundleID,
@@ -278,6 +265,7 @@ extension AppController {
                     sourceApplicationBundleID: sourceApplicationBundleID
                 )
             } catch {
+                guard !Task.isCancelled else { return }
                 if let reviewPayload {
                     self.resultReviewPanelController.show(payload: reviewPayload)
                 }
@@ -352,13 +340,16 @@ extension AppController {
         let currentPayload = session.payload
         externalProcessorResultPanelController.hide()
 
-        Task { @MainActor [weak self] in
+        pendingInsertTask?.cancel()
+        pendingInsertTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.pendingInsertTask = nil }
             do {
                 try await self.restoreResultReviewSourceApplicationIfNeeded(
                     bundleIdentifier: session.sourceApplicationBundleID
                 )
-                let targetSnapshot = self.editableTextTargetInspector.currentSnapshot()
+                guard !Task.isCancelled else { return }
+                let targetSnapshot = self.editableTextTargetInspector.currentSnapshot(scope: .targetIdentityOnly)
                 switch Self.transcriptDeliveryRoute(
                     for: trimmedText,
                     targetInspection: targetSnapshot.inspection
@@ -368,6 +359,7 @@ extension AppController {
                     self.statusBarController?.setTransientStatus(nil)
                 case .injectableTarget:
                     let injectionRecord = try await self.textInjector.injectAndRecord(text: trimmedText)
+                    guard !Task.isCancelled else { return }
                     self.clearExternalProcessorResultState()
                     self.statusBarController?.setTransientStatus("Injected")
                     self.model.recordHistoryEntry(
@@ -397,6 +389,7 @@ extension AppController {
                     }
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 self.externalProcessorResultPanelController.show(payload: currentPayload)
                 self.presentTransientError(error.localizedDescription)
             }

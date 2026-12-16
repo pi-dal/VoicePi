@@ -129,9 +129,11 @@ struct PromptPreset: Codable, Equatable, Identifiable {
 
     private static func websiteHost(_ pattern: String, matches host: String) -> Bool {
         if pattern.hasPrefix("*.") {
-            let suffix = String(pattern.dropFirst(1))
-            let bareDomain = String(pattern.dropFirst(2))
-            return host.hasSuffix(suffix) && host != bareDomain
+            let dotSuffix = pattern.dropFirst(1)
+            let bareDomain = pattern.dropFirst(2)
+            return host.utf8.count > dotSuffix.utf8.count
+                && host.hasSuffix(dotSuffix)
+                && Substring(host) != bareDomain
         }
 
         return host == pattern
@@ -206,6 +208,19 @@ struct PromptWorkspaceSettings: Codable, Equatable {
         try container.encode(activeSelection, forKey: .activeSelection)
         try container.encode(strictModeEnabled, forKey: .strictModeEnabled)
         try container.encode(userPresets, forKey: .userPresets)
+    }
+
+    var hasUserWebsiteBindings: Bool {
+        userPresets.contains(where: { !$0.websiteHosts.isEmpty })
+    }
+
+    var hasUserDestinationBindings: Bool {
+        userPresets.contains(where: { !$0.appBundleIDs.isEmpty || !$0.websiteHosts.isEmpty })
+    }
+
+    func hasAppBinding(for bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return userPresets.contains(where: { $0.matchesAppBundleID(bundleID) })
     }
 
     func userPreset(id: String) -> PromptPreset? {
@@ -310,11 +325,7 @@ enum PromptWorkspaceResolver {
         case .preset:
             guard
                 let presetID = workspace.activeSelection.presetID,
-                let preset = resolvePreset(
-                    id: presetID,
-                    userPresets: workspace.userPresets,
-                    starterPresets: library.starterPresets
-                )
+                let preset = workspace.userPreset(id: presetID) ?? library.starterPreset(id: presetID)
             else {
                 return resolvedPreset(from: PromptPreset.builtInDefault)
             }
@@ -322,20 +333,9 @@ enum PromptWorkspaceResolver {
         }
     }
 
-    private static func resolvePreset(
-        id: String,
-        userPresets: [PromptPreset],
-        starterPresets: [PromptPreset]
-    ) -> PromptPreset? {
-        if let userPreset = userPresets.first(where: { $0.id == id }) {
-            return userPreset
-        }
-
-        return starterPresets.first(where: { $0.id == id })
-    }
-
     private static func resolvedPreset(from preset: PromptPreset) -> ResolvedPromptPreset {
-        let middleSection = preset.trimmedBody.isEmpty ? nil : preset.trimmedBody
+        let trimmedBody = preset.trimmedBody
+        let middleSection = trimmedBody.isEmpty ? nil : trimmedBody
 
         return .init(
             presetID: preset.id,
@@ -473,59 +473,4 @@ struct PromptAppPolicy: Codable, Equatable {
     let allowedProfileIDs: [String]
     let defaultProfileID: String?
     let visibleOptionGroupIDs: [String]
-}
-
-enum PromptTemplateScope: Equatable, Hashable {
-    case globalDefault
-    case appOverride
-}
-
-struct PromptTemplateFormState: Equatable {
-    var globalSelection: PromptSelection
-    var appSelection: PromptSelection
-
-    var editableTarget: (scope: PromptTemplateScope, selection: PromptSelection)? {
-        switch appSelection.mode {
-        case .profile:
-            return (.appOverride, appSelection)
-        case .inherit:
-            guard globalSelection.mode == .profile else { return nil }
-            return (.globalDefault, globalSelection)
-        case .none, .legacyCustom:
-            return nil
-        }
-    }
-
-    mutating func updateSelection(_ selection: PromptSelection, for scope: PromptTemplateScope) {
-        switch scope {
-        case .globalDefault:
-            globalSelection = selection
-        case .appOverride:
-            appSelection = selection
-        }
-    }
-
-    func selection(for scope: PromptTemplateScope) -> PromptSelection {
-        switch scope {
-        case .globalDefault:
-            return globalSelection
-        case .appOverride:
-            return appSelection
-        }
-    }
-
-    mutating func setSelectedOption(
-        _ optionID: String,
-        for groupID: String,
-        in scope: PromptTemplateScope
-    ) {
-        switch scope {
-        case .globalDefault:
-            guard globalSelection.mode == .profile else { return }
-            globalSelection.optionSelections[groupID] = [optionID]
-        case .appOverride:
-            guard appSelection.mode == .profile else { return }
-            appSelection.optionSelections[groupID] = [optionID]
-        }
-    }
 }

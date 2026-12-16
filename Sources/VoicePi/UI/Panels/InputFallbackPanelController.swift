@@ -17,6 +17,9 @@ final class GeneralClipboardWriter: ClipboardWriting {
 
 @MainActor
 final class InputFallbackPanelController: NSWindowController {
+    private static let showTimingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+    private static let fadeOutTimingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+
     private let panelWidth: CGFloat = 436
     private let collapsedHeight: CGFloat = 132
     private let expandedHeight: CGFloat = 182
@@ -27,6 +30,7 @@ final class InputFallbackPanelController: NSWindowController {
     private let autoHideDelay: Duration
     private let fadeOutDuration: TimeInterval
     private var autoHideTask: Task<Void, Never>?
+    private var presentationGeneration: UInt64 = 0
     var onCopySuccess: (() -> Void)?
 
     init(
@@ -44,7 +48,7 @@ final class InputFallbackPanelController: NSWindowController {
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 196),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
-            defer: false
+            defer: true
         )
 
         panel.isFloatingPanel = true
@@ -101,6 +105,7 @@ final class InputFallbackPanelController: NSWindowController {
     }
 
     func show(payload: InputFallbackPanelPayload) {
+        presentationGeneration &+= 1
         contentController.loadViewIfNeeded()
         contentController.setPayload(payload)
         applyCurrentFrame(animated: window?.isVisible == true)
@@ -114,6 +119,7 @@ final class InputFallbackPanelController: NSWindowController {
 
         guard let panel = window else { return }
         if panel.isVisible {
+            panel.alphaValue = 1
             panel.orderFrontRegardless()
             return
         }
@@ -123,18 +129,19 @@ final class InputFallbackPanelController: NSWindowController {
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+            context.timingFunction = Self.showTimingFunction
             panel.animator().alphaValue = 1
         }
     }
 
     func hide() {
+        presentationGeneration &+= 1
+        autoHideTask?.cancel()
+        autoHideTask = nil
         guard let panel = window, panel.isVisible else {
             return
         }
 
-        autoHideTask?.cancel()
-        autoHideTask = nil
         panel.orderOut(nil)
     }
 
@@ -174,7 +181,7 @@ final class InputFallbackPanelController: NSWindowController {
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+            context.timingFunction = Self.showTimingFunction
             panel.animator().setFrame(targetFrame, display: true)
         }
     }
@@ -190,17 +197,22 @@ final class InputFallbackPanelController: NSWindowController {
     }
 
     private func fadeOutAndHide() {
+        presentationGeneration &+= 1
+        let expectedGeneration = presentationGeneration
         autoHideTask?.cancel()
         autoHideTask = nil
         guard let panel = window, panel.isVisible else { return }
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = fadeOutDuration
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+            context.timingFunction = Self.fadeOutTimingFunction
             panel.animator().alphaValue = 0
-        } completionHandler: {
-            panel.orderOut(nil)
-            panel.alphaValue = 1
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.presentationGeneration == expectedGeneration else { return }
+                panel.orderOut(nil)
+                panel.alphaValue = 1
+            }
         }
     }
 

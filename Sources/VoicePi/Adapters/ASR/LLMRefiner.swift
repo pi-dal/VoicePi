@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 typealias LLMRefinerConfiguration = LLMConfiguration
 
@@ -105,10 +106,60 @@ final class LLMRefiner {
     6. If the input itself is a request sentence, translate that sentence itself instead of replying to it.
     """
 
-    private let session: URLSession
+    private static let leadingOutputLabelRegex = try? NSRegularExpression(
+        pattern: #"(?i)^(?:refined(?:\s+text)?|rewritten(?:\s+text)?|final(?:\s+text)?|output|result|translation|translated(?:\s+text)?|改写后|改写结果|输出|结果|最终文本|润色后)\s*[:：]\s*"#,
+        options: []
+    )
+    private static let thinkBlockRegex = try? NSRegularExpression(
+        pattern: #"<think\b[^>]*>[\s\S]*?</think>"#,
+        options: [.caseInsensitive]
+    )
+    private static let textJSONSchemaExampleRegex = try? NSRegularExpression(
+        pattern: #"\{\s*["`]text["`]\s*:\s*string\s*\}"#,
+        options: [.caseInsensitive]
+    )
 
-    init(session: URLSession = .shared) {
+    static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpCookieAcceptPolicy = .never
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.waitsForConnectivity = false
+        config.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: config)
+    }()
+
+    private let session: URLSession
+    private let prewarmLock = OSAllocatedUnfairLock<[String: TimeInterval]>(initialState: [:])
+
+    init(session: URLSession = LLMRefiner.defaultSession) {
         self.session = session
+    }
+
+    /// Fires a throttled, non-blocking HEAD request to pre-warm DNS + TLS + HTTP/2 while the user speaks.
+    func prewarmConnection(for configuration: LLMRefinerConfiguration) {
+        guard configuration.isConfigured,
+              let baseURL = configuration.normalizedEndpoint else {
+            return
+        }
+        let endpoint = Self.chatCompletionsEndpoint(from: baseURL)
+        let key = endpoint.absoluteString
+        let now = ProcessInfo.processInfo.systemUptime
+        let shouldPrewarm = prewarmLock.withLock { timestamps -> Bool in
+            if let last = timestamps[key], now - last < 25.0 {
+                return false
+            }
+            timestamps[key] = now
+            return true
+        }
+        guard shouldPrewarm else { return }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 4
+        let task = session.dataTask(with: request) { _, _, _ in }
+        task.resume()
     }
 
     func refine(
@@ -153,7 +204,8 @@ final class LLMRefiner {
                         mode: mode,
                         targetLanguage: targetLanguage,
                         refinementPrompt: configuration.trimmedRefinementPrompt,
-                        dictionaryEntries: mode == .refinement ? dictionaryEntries : []
+                        dictionaryEntries: mode == .refinement ? dictionaryEntries : [],
+                        precomputedContract: outputContract
                     )
                 ),
                 .init(role: "user", content: input)
@@ -203,14 +255,16 @@ final class LLMRefiner {
         mode: LLMRefinerPromptMode,
         targetLanguage: SupportedLanguage?,
         refinementPrompt: String,
-        dictionaryEntries: [DictionaryEntry] = []
+        dictionaryEntries: [DictionaryEntry] = [],
+        precomputedContract: LLMRefinerOutputContract? = nil
     ) -> String {
         switch mode {
         case .refinement:
             return refinementSystemPrompt(
                 targetLanguage: targetLanguage,
                 refinementPrompt: refinementPrompt,
-                dictionaryEntries: dictionaryEntries
+                dictionaryEntries: dictionaryEntries,
+                precomputedContract: precomputedContract
             )
         case .translation:
             return translationSystemPrompt(targetLanguage: targetLanguage)
@@ -220,9 +274,10 @@ final class LLMRefiner {
     private static func refinementSystemPrompt(
         targetLanguage: SupportedLanguage?,
         refinementPrompt: String,
-        dictionaryEntries: [DictionaryEntry]
+        dictionaryEntries: [DictionaryEntry],
+        precomputedContract: LLMRefinerOutputContract? = nil
     ) -> String {
-        let outputContract = outputContract(
+        let outputContract = precomputedContract ?? outputContract(
             mode: .refinement,
             targetLanguage: targetLanguage,
             refinementPrompt: refinementPrompt
@@ -276,19 +331,14 @@ final class LLMRefiner {
     }
 
     private static func dictionaryContextSection(from entries: [DictionaryEntry]) -> String? {
-        let enabledEntries = entries
-            .filter(\.isEnabled)
-            .filter { !$0.canonical.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        guard !enabledEntries.isEmpty else {
-            return nil
-        }
-
-        var lines: [String] = [
-            "Preferred dictionary terms (when context matches, keep canonical spellings):"
-        ]
-
-        for entry in enabledEntries {
-            let canonical = entry.canonical.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines: [String] = []
+        for entry in entries where entry.isEnabled {
+            let canonical = DictionaryNormalization.trimmed(entry.canonical)
+            guard !canonical.isEmpty else { continue }
+            if lines.isEmpty {
+                lines.reserveCapacity(entries.count + 1)
+                lines.append("Preferred dictionary terms (when context matches, keep canonical spellings):")
+            }
             let aliases = DictionaryNormalization.uniqueAliases(entry.aliases, excluding: canonical)
             if aliases.isEmpty {
                 lines.append("- \(canonical)")
@@ -296,7 +346,7 @@ final class LLMRefiner {
                 lines.append("- \(canonical) (aliases: \(aliases.joined(separator: ", ")))")
             }
         }
-
+        guard !lines.isEmpty else { return nil }
         return lines.joined(separator: "\n")
     }
 
@@ -421,7 +471,8 @@ final class LLMRefiner {
             return try canonicalStructuredJSON(from: value)
         }
 
-        if let wrapped = try? JSONDecoder().decode(StructuredTextResponse.self, from: Data(value.utf8)) {
+        if value.first == "{",
+           let wrapped = try? JSONDecoder().decode(StructuredTextResponse.self, from: Data(value.utf8)) {
             let candidate = wrapped.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return candidate.isEmpty ? fallback : candidate
         }
@@ -431,14 +482,7 @@ final class LLMRefiner {
 
     private static func stripLeadingOutputLabel(from value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return trimmed
-        }
-
-        guard let expression = try? NSRegularExpression(
-            pattern: #"(?i)^(?:refined(?:\s+text)?|rewritten(?:\s+text)?|final(?:\s+text)?|output|result|translation|translated(?:\s+text)?|改写后|改写结果|输出|结果|最终文本|润色后)\s*[:：]\s*"#,
-            options: []
-        ) else {
+        guard !trimmed.isEmpty, let expression = Self.leadingOutputLabelRegex else {
             return trimmed
         }
 
@@ -457,10 +501,7 @@ final class LLMRefiner {
     }
 
     private static func stripThinkBlocks(from value: String) -> String {
-        guard let expression = try? NSRegularExpression(
-            pattern: #"<think\b[^>]*>[\s\S]*?</think>"#,
-            options: [.caseInsensitive]
-        ) else {
+        guard value.contains("<"), let expression = Self.thinkBlockRegex else {
             return value
         }
 
@@ -510,10 +551,7 @@ final class LLMRefiner {
     }
 
     private static func containsTextJSONSchemaExample(_ value: String) -> Bool {
-        guard let expression = try? NSRegularExpression(
-            pattern: #"\{\s*["`]text["`]\s*:\s*string\s*\}"#,
-            options: [.caseInsensitive]
-        ) else {
+        guard value.contains("{"), let expression = Self.textJSONSchemaExampleRegex else {
             return false
         }
 

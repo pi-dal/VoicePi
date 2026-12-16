@@ -66,17 +66,18 @@ extension StatusBarController {
         mode == .refinement && !isPromptEditorPresented
     }
 
-    static func disabledRefinementPromptTitle(_ title: String) -> NSAttributedString {
+    private static let disabledRefinementPromptAttributes: [NSAttributedString.Key: Any] = {
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 1
         shadow.shadowOffset = NSSize(width: 0, height: -1)
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
-        return NSAttributedString(
-            string: title,
-            attributes: [
-                .foregroundColor: NSColor.disabledControlTextColor,
-                .shadow: shadow
-            ]
-        )
+        return [
+            .foregroundColor: NSColor.disabledControlTextColor,
+            .shadow: shadow
+        ]
+    }()
+
+    static func disabledRefinementPromptTitle(_ title: String) -> NSAttributedString {
+        NSAttributedString(string: title, attributes: disabledRefinementPromptAttributes)
     }
 }

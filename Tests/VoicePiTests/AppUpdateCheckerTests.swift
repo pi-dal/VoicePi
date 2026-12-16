@@ -135,6 +135,65 @@ struct AppUpdateCheckerTests {
     func releaseAssetNamingUsesVersionedZipName() {
         #expect(ReleaseAssetNaming.zipAssetName(version: "1.4.0") == "VoicePi-1.4.0.zip")
     }
+
+    @Test
+    func checkForUpdatesDecodesNullReleaseBodyGracefully() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AppUpdateTestURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let checker = GitHubReleaseUpdateChecker(session: session, repository: "pi-dal/VoicePi")
+
+        AppUpdateTestURLProtocol.shared.setHandler { request in
+            let response = HTTPURLResponse(
+                url: try #require(request.url),
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let data = Data(
+                """
+                {
+                  "tag_name": "v2.0.0",
+                  "html_url": "https://github.com/pi-dal/VoicePi/releases/tag/v2.0.0",
+                  "body": null,
+                  "assets": [
+                    {
+                      "name": "VoicePi-2.0.0.zip",
+                      "browser_download_url": "https://github.com/pi-dal/VoicePi/releases/download/v2.0.0/VoicePi-2.0.0.zip"
+                    }
+                  ]
+                }
+                """.utf8
+            )
+            return (response, data)
+        }
+        defer { AppUpdateTestURLProtocol.shared.reset() }
+
+        let result = try await checker.checkForUpdates(currentVersion: "1.9.0")
+        #expect(
+            result == .updateAvailable(
+                .init(
+                    version: "2.0.0",
+                    releasePageURL: URL(string: "https://github.com/pi-dal/VoicePi/releases/tag/v2.0.0")!,
+                    assetURL: URL(string: "https://github.com/pi-dal/VoicePi/releases/download/v2.0.0/VoicePi-2.0.0.zip")!,
+                    notes: ""
+                )
+            )
+        )
+    }
+
+    @Test
+    func homebrewDetectorDetectsCaskroomDirectoryWithoutSpawningBrew() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePiTests.Homebrew.\(UUID().uuidString)", isDirectory: true)
+        let caskroom = root.appendingPathComponent("Caskroom/voicepi", isDirectory: true)
+        try FileManager.default.createDirectory(at: caskroom, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let detector = HomebrewInstallationDetector(caskroomCandidatePaths: [caskroom.path])
+        let source = await detector.detectInstallationSource(bundleURL: root.appendingPathComponent("VoicePi.app"))
+        #expect(source == .homebrewManaged)
+    }
 }
 
 private final class AppUpdateTestURLProtocol: URLProtocol, @unchecked Sendable {

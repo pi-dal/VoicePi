@@ -7,7 +7,6 @@ extension SettingsWindowController {
     func interfaceThemeChanged(_ sender: NSPopUpButton) {
         let index = max(0, sender.indexOfSelectedItem)
         model.interfaceTheme = InterfaceTheme.allCases[index]
-        applyThemeAppearance()
         reloadFromModel()
     }
 
@@ -23,11 +22,6 @@ extension SettingsWindowController {
     @objc
     func startListeningFromHome() {
         delegate?.settingsWindowControllerDidRequestStartRecording(self)
-    }
-
-    @objc
-    func openPersonalWebsite() {
-        openExternalURL(AboutProfile.websiteURL)
     }
 
     @objc
@@ -58,11 +52,6 @@ extension SettingsWindowController {
     @objc
     func openInspirationPost() {
         openExternalURL(AboutProfile.inspirationPostURL)
-    }
-
-    @objc
-    func openXProfile() {
-        openExternalURL(AboutProfile.xURL)
     }
 
     @objc
@@ -320,14 +309,7 @@ extension SettingsWindowController {
         let configuration = currentRemoteASRConfigurationFromFields()
         let backend = currentSelectedASRBackend()
 
-        model.setASRBackend(backend)
-        model.saveRemoteASRConfiguration(
-            baseURL: configuration.baseURL,
-            apiKey: configuration.apiKey,
-            model: configuration.model,
-            prompt: configuration.prompt,
-            volcengineAppID: configuration.volcengineAppID
-        )
+        model.saveASRSettings(backend: backend, configuration: configuration)
 
         setASRFeedback(.neutral("Saved."))
         delegate?.settingsWindowController(self, didSelectASRBackend: backend)
@@ -369,24 +351,26 @@ extension SettingsWindowController {
         var configuration = currentConfigurationFromFields()
         let mode = currentPostProcessingMode()
         let refinementProvider = currentRefinementProvider()
-        model.setPostProcessingMode(mode)
-        if mode == .translation {
-            model.setTranslationProvider(currentTranslationProvider())
-        }
-        model.setTargetLanguage(currentTargetLanguage())
-        model.promptWorkspace = promptWorkspaceDraft
+        let updatedTranslationProvider = mode == .translation ? currentTranslationProvider() : nil
+        let persistedLLMConfiguration = LLMConfiguration(
+            baseURL: configuration.baseURL,
+            apiKey: configuration.apiKey,
+            model: configuration.model,
+            refinementPrompt: "",
+            enableThinking: configuration.enableThinking
+        )
+        model.saveTextProcessingAndLLMSettings(
+            mode: mode,
+            translationProvider: updatedTranslationProvider,
+            targetLanguage: currentTargetLanguage(),
+            promptWorkspace: promptWorkspaceDraft,
+            llmConfiguration: persistedLLMConfiguration
+        )
         if mode == .refinement && refinementProvider == .llm {
             configuration.refinementPrompt = resolvedPromptTextFromControls() ?? ""
         } else {
             configuration.refinementPrompt = ""
         }
-        model.saveLLMConfiguration(
-            baseURL: configuration.baseURL,
-            apiKey: configuration.apiKey,
-            model: configuration.model,
-            refinementPrompt: "",
-            enableThinking: .some(configuration.enableThinking)
-        )
         setLLMFeedback(.neutral("Saved."))
         delegate?.settingsWindowController(self, didSave: configuration)
         refreshHomeSection()
@@ -444,12 +428,6 @@ extension SettingsWindowController {
     func setASRButtonsEnabled(_ enabled: Bool) {
         asrTestButton.isEnabled = enabled && currentSelectedASRBackend().isRemoteBackend
         asrSaveButton.isEnabled = enabled
-    }
-
-    func buttonProxy(withIdentifier identifier: String) -> NSButton {
-        let button = NSButton()
-        button.identifier = NSUserInterfaceItemIdentifier(identifier)
-        return button
     }
 
     func showMenu(_ menu: NSMenu, anchoredTo sender: NSView) {
@@ -585,21 +563,15 @@ extension SettingsWindowController {
         pasteboard.setString(text, forType: .string)
     }
 
-    @objc
-    func copyHistoryEntry(_ sender: NSButton) {
-        guard let rawIdentifier = sender.identifier?.rawValue,
-              let entry = historyEntryByIdentifier[rawIdentifier] else {
+    func copyHistoryEntry(identifier: String) {
+        guard let entry = historyEntryByIdentifier[identifier] else {
             return
         }
         copyStringToPasteboard(entry.text)
     }
 
-    @objc
-    func deleteHistoryEntry(_ sender: NSButton) {
-        guard
-            let id = historyEntryID(from: sender),
-            historyEntryByIdentifier[id.uuidString] != nil
-        else {
+    func deleteHistoryEntry(id: UUID) {
+        guard historyEntryByIdentifier[id.uuidString] != nil else {
             return
         }
         let alert = NSAlert()

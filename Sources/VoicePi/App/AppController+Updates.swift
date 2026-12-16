@@ -13,7 +13,8 @@ extension AppController {
             baseURL: configuration.baseURL,
             apiKey: configuration.apiKey,
             model: configuration.model,
-            refinementPrompt: configuration.refinementPrompt
+            refinementPrompt: configuration.refinementPrompt,
+            enableThinking: configuration.enableThinking
         )
 
         do {

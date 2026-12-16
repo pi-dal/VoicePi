@@ -27,7 +27,8 @@ final class RegisteredHotkeyMonitor {
     private let hotKeyDisabler: ((RegisteredHotkeyMonitor) -> Void)?
 
     private static let signature: OSType = 0x5650484B // "VPHK"
-    private static var nextIdentifier: UInt32 = 1
+    private static let identifierLock = NSLock()
+    nonisolated(unsafe) private static var nextIdentifier: UInt32 = 1
 
     static func eventDispatchStatus(shouldHandleEvent: Bool) -> OSStatus {
         shouldHandleEvent ? OSStatus(noErr) : OSStatus(eventNotHandledErr)
@@ -193,8 +194,10 @@ final class RegisteredHotkeyMonitor {
     }
 
     private static func allocateHotKeyIdentifier() -> UInt32 {
-        let identifier = nextIdentifier
-        nextIdentifier += 1
-        return identifier
+        identifierLock.withLock {
+            let identifier = nextIdentifier
+            nextIdentifier += 1
+            return identifier
+        }
     }
 }

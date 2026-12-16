@@ -13,7 +13,8 @@ extension AppController: SpeechRecorderDelegate {
     }
 
     func speechRecorder(_ recorder: SpeechRecorder, didUpdateTranscript transcript: String, isFinal: Bool) {
-        if !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if activeRecordingLatencyTrace?.hasMarkedFirstPartial != true,
+           !DictionaryNormalization.trimmed(transcript).isEmpty {
             markActiveRecordingLatency(.firstPartialReceived)
         }
         publishRecordingOverlayUpdate(

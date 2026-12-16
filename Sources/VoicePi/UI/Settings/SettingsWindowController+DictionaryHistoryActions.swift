@@ -232,20 +232,20 @@ extension SettingsWindowController {
 
     @objc
     func toggleDictionaryTermFromMenu(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
-        toggleDictionaryTermEnabled(buttonProxy(withIdentifier: identifier))
+        guard let rawID = sender.representedObject as? String, let id = UUID(uuidString: rawID) else { return }
+        toggleDictionaryTermEnabled(id: id)
     }
 
     @objc
     func editDictionaryTermFromMenu(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
-        editDictionaryTermFromSettings(buttonProxy(withIdentifier: identifier))
+        guard let rawID = sender.representedObject as? String, let id = UUID(uuidString: rawID) else { return }
+        editDictionaryTerm(id: id)
     }
 
     @objc
     func deleteDictionaryTermFromMenu(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
-        deleteDictionaryTermFromSettings(buttonProxy(withIdentifier: identifier))
+        guard let rawID = sender.representedObject as? String, let id = UUID(uuidString: rawID) else { return }
+        deleteDictionaryTerm(id: id)
     }
 
     @objc
@@ -288,20 +288,20 @@ extension SettingsWindowController {
 
     @objc
     func approveDictionarySuggestionFromMenu(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
-        approveDictionarySuggestionFromSettings(buttonProxy(withIdentifier: identifier))
+        guard let rawID = sender.representedObject as? String, let id = UUID(uuidString: rawID) else { return }
+        approveDictionarySuggestion(id: id)
     }
 
     @objc
     func reviewDictionarySuggestionFromMenu(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
-        reviewDictionarySuggestionFromSettings(buttonProxy(withIdentifier: identifier))
+        guard let rawID = sender.representedObject as? String, let id = UUID(uuidString: rawID) else { return }
+        reviewDictionarySuggestion(id: id)
     }
 
     @objc
     func dismissDictionarySuggestionFromMenu(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
-        dismissDictionarySuggestionFromSettings(buttonProxy(withIdentifier: identifier))
+        guard let rawID = sender.representedObject as? String, let id = UUID(uuidString: rawID) else { return }
+        dismissDictionarySuggestion(id: id)
     }
 
     @objc
@@ -336,21 +336,17 @@ extension SettingsWindowController {
     @objc
     func copyHistoryEntryFromMenu(_ sender: NSMenuItem) {
         guard let identifier = sender.representedObject as? String else { return }
-        copyHistoryEntry(buttonProxy(withIdentifier: identifier))
+        copyHistoryEntry(identifier: identifier)
     }
 
     @objc
     func deleteHistoryEntryFromMenu(_ sender: NSMenuItem) {
-        guard let identifier = sender.representedObject as? String else { return }
-        deleteHistoryEntry(buttonProxy(withIdentifier: identifier))
+        guard let rawID = sender.representedObject as? String, let id = UUID(uuidString: rawID) else { return }
+        deleteHistoryEntry(id: id)
     }
 
-    @objc
-    func toggleDictionaryTermEnabled(_ sender: NSButton) {
-        guard
-            let id = dictionaryTermID(from: sender),
-            let entry = model.dictionaryEntries.first(where: { $0.id == id })
-        else {
+    func toggleDictionaryTermEnabled(id: UUID) {
+        guard let entry = model.dictionaryEntries.first(where: { $0.id == id }) else {
             return
         }
 
@@ -358,12 +354,8 @@ extension SettingsWindowController {
         reloadFromModel()
     }
 
-    @objc
-    func editDictionaryTermFromSettings(_ sender: NSButton) {
-        guard
-            let id = dictionaryTermID(from: sender),
-            let entry = model.dictionaryEntries.first(where: { $0.id == id })
-        else {
+    func editDictionaryTerm(id: UUID) {
+        guard let entry = model.dictionaryEntries.first(where: { $0.id == id }) else {
             return
         }
 
@@ -382,12 +374,8 @@ extension SettingsWindowController {
         reloadFromModel()
     }
 
-    @objc
-    func deleteDictionaryTermFromSettings(_ sender: NSButton) {
-        guard
-            let id = dictionaryTermID(from: sender),
-            let entry = model.dictionaryEntries.first(where: { $0.id == id })
-        else {
+    func deleteDictionaryTerm(id: UUID) {
+        guard let entry = model.dictionaryEntries.first(where: { $0.id == id }) else {
             return
         }
 
@@ -403,19 +391,13 @@ extension SettingsWindowController {
         reloadFromModel()
     }
 
-    @objc
-    func approveDictionarySuggestionFromSettings(_ sender: NSButton) {
-        guard let id = dictionaryTermID(from: sender) else { return }
+    func approveDictionarySuggestion(id: UUID) {
         model.approveDictionarySuggestion(id: id)
         reloadFromModel()
     }
 
-    @objc
-    func reviewDictionarySuggestionFromSettings(_ sender: NSButton) {
-        guard
-            let id = dictionaryTermID(from: sender),
-            let suggestion = model.dictionarySuggestions.first(where: { $0.id == id })
-        else {
+    func reviewDictionarySuggestion(id: UUID) {
+        guard let suggestion = model.dictionarySuggestions.first(where: { $0.id == id }) else {
             return
         }
 
@@ -435,9 +417,7 @@ extension SettingsWindowController {
         reloadFromModel()
     }
 
-    @objc
-    func dismissDictionarySuggestionFromSettings(_ sender: NSButton) {
-        guard let id = dictionaryTermID(from: sender) else { return }
+    func dismissDictionarySuggestion(id: UUID) {
         model.dismissDictionarySuggestion(id: id)
         reloadFromModel()
     }

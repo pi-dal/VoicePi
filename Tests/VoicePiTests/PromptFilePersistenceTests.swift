@@ -142,6 +142,50 @@ struct PromptFilePersistenceTests {
         #expect(!normalizedWorkspaceJSON.contains("\"userPresets\""))
         #expect(normalizedPresetJSON.contains("Normalize during model startup"))
     }
+
+    @Test
+    func duplicatePresetIDsInPromptDirectoryDoNotCrashOnLoad() throws {
+        let fixture = try PromptFilePersistenceFixture()
+        defer { fixture.cleanup() }
+
+        let configuration = try fixture.configStore.loadConfiguration()
+        let promptsDir = fixture.rootURL.appendingPathComponent("prompts", isDirectory: true)
+        try FileManager.default.createDirectory(at: promptsDir, withIntermediateDirectories: true)
+
+        let presetA = PromptPreset(id: "user.dup", title: "First Copy", body: "Body A", source: .user)
+        let presetB = PromptPreset(id: "user.dup", title: "Second Copy", body: "Body B", source: .user)
+        try JSONEncoder().encode(presetA).write(to: promptsDir.appendingPathComponent("a.json"), options: .atomic)
+        try JSONEncoder().encode(presetB).write(to: promptsDir.appendingPathComponent("b.json"), options: .atomic)
+
+        let loaded = try fixture.configStore.loadPromptWorkspace(configuration: configuration)
+        #expect(loaded.userPresets.count == 1)
+        #expect(loaded.userPresets.first?.id == "user.dup")
+    }
+
+    @Test
+    func changingActiveSelectionOnlyDoesNotRewriteUserPresetFiles() throws {
+        let fixture = try PromptFilePersistenceFixture()
+        defer { fixture.cleanup() }
+
+        let model = fixture.makeModel()
+        let preset = PromptPreset(
+            id: "user.stable",
+            title: "Stable Prompt",
+            body: "Keep this preset file untouched on selection switch.",
+            source: .user
+        )
+        model.saveUserPromptPreset(preset)
+
+        let presetFileURL = fixture.rootURL.appendingPathComponent("prompts/user.stable.json", isDirectory: false)
+        let sentinelDate = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes([.modificationDate: sentinelDate], ofItemAtPath: presetFileURL.path)
+
+        model.setActivePromptSelection(.preset(preset.id))
+
+        let attributes = try FileManager.default.attributesOfItem(atPath: presetFileURL.path)
+        let modifiedAfter = try #require(attributes[.modificationDate] as? Date)
+        #expect(abs(modifiedAfter.timeIntervalSince(sentinelDate)) < 0.01)
+    }
 }
 
 private struct PromptFilePersistenceFixture {

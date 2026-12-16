@@ -45,28 +45,121 @@ struct RecordingLatencyTrace: Sendable, Equatable {
 
     struct Report: Sendable, Equatable {
         let outcome: Outcome
-        let measurements: [Measurement]
         let totalMilliseconds: Int
+        private let recordingStartedMs: Int
+        private let firstPartialReceivedMs: Int
+        private let stopRequestedMs: Int
+        private let transcriptResolvedMs: Int
+        private let refinementCompletedMs: Int
+        private let injectionCompletedMs: Int
+
+        init(
+            outcome: Outcome,
+            totalMilliseconds: Int,
+            recordingStartedMs: Int = -1,
+            firstPartialReceivedMs: Int = -1,
+            stopRequestedMs: Int = -1,
+            transcriptResolvedMs: Int = -1,
+            refinementCompletedMs: Int = -1,
+            injectionCompletedMs: Int = -1
+        ) {
+            self.outcome = outcome
+            self.totalMilliseconds = totalMilliseconds
+            self.recordingStartedMs = recordingStartedMs
+            self.firstPartialReceivedMs = firstPartialReceivedMs
+            self.stopRequestedMs = stopRequestedMs
+            self.transcriptResolvedMs = transcriptResolvedMs
+            self.refinementCompletedMs = refinementCompletedMs
+            self.injectionCompletedMs = injectionCompletedMs
+        }
+
+        @inline(__always)
+        func milliseconds(for milestone: Milestone) -> Int? {
+            let raw: Int
+            switch milestone {
+            case .recordingStarted: raw = recordingStartedMs
+            case .firstPartialReceived: raw = firstPartialReceivedMs
+            case .stopRequested: raw = stopRequestedMs
+            case .transcriptResolved: raw = transcriptResolvedMs
+            case .refinementCompleted: raw = refinementCompletedMs
+            case .injectionCompleted: raw = injectionCompletedMs
+            }
+            return raw >= 0 ? raw : nil
+        }
+
+        var measurements: [Measurement] {
+            var result: [Measurement] = []
+            result.reserveCapacity(6)
+            if recordingStartedMs >= 0 {
+                result.append(Measurement(milestone: .recordingStarted, milliseconds: recordingStartedMs))
+            }
+            if firstPartialReceivedMs >= 0 {
+                result.append(Measurement(milestone: .firstPartialReceived, milliseconds: firstPartialReceivedMs))
+            }
+            if stopRequestedMs >= 0 {
+                result.append(Measurement(milestone: .stopRequested, milliseconds: stopRequestedMs))
+            }
+            if transcriptResolvedMs >= 0 {
+                result.append(Measurement(milestone: .transcriptResolved, milliseconds: transcriptResolvedMs))
+            }
+            if refinementCompletedMs >= 0 {
+                result.append(Measurement(milestone: .refinementCompleted, milliseconds: refinementCompletedMs))
+            }
+            if injectionCompletedMs >= 0 {
+                result.append(Measurement(milestone: .injectionCompleted, milliseconds: injectionCompletedMs))
+            }
+            return result
+        }
 
         var summary: String {
-            var parts = [
-                "recording_latency",
-                "outcome=\(outcome.label)",
-                "total_ms=\(totalMilliseconds)"
-            ]
-            parts.append(contentsOf: measurements.map { measurement in
-                "\(measurement.milestone.rawValue)=\(measurement.milliseconds)"
-            })
+            var result = String()
+            result.reserveCapacity(128)
+            result.append("recording_latency outcome=")
+            result.append(outcome.label)
+            result.append(" total_ms=")
+            result.append(String(totalMilliseconds))
+            if recordingStartedMs >= 0 {
+                result.append(" recording_started_ms=")
+                result.append(String(recordingStartedMs))
+            }
+            if firstPartialReceivedMs >= 0 {
+                result.append(" first_partial_ms=")
+                result.append(String(firstPartialReceivedMs))
+            }
+            if stopRequestedMs >= 0 {
+                result.append(" stop_requested_ms=")
+                result.append(String(stopRequestedMs))
+            }
+            if transcriptResolvedMs >= 0 {
+                result.append(" transcript_resolved_ms=")
+                result.append(String(transcriptResolvedMs))
+            }
+            if refinementCompletedMs >= 0 {
+                result.append(" refinement_completed_ms=")
+                result.append(String(refinementCompletedMs))
+            }
+            if injectionCompletedMs >= 0 {
+                result.append(" injection_completed_ms=")
+                result.append(String(injectionCompletedMs))
+            }
             if let failureReason = outcome.failureReason {
                 let escaped = failureReason.replacingOccurrences(of: "\"", with: "\\\"")
-                parts.append("reason=\"\(escaped)\"")
+                result.append(" reason=\"")
+                result.append(escaped)
+                result.append("\"")
             }
-            return parts.joined(separator: " ")
+            return result
         }
     }
 
     let originTimestamp: TimeInterval
-    private var offsetsByMilestone: [Milestone: TimeInterval] = [:]
+    private var recordingStartedOffset: TimeInterval = -1
+    private var firstPartialReceivedOffset: TimeInterval = -1
+    private var stopRequestedOffset: TimeInterval = -1
+    private var transcriptResolvedOffset: TimeInterval = -1
+    private var refinementCompletedOffset: TimeInterval = -1
+    private var injectionCompletedOffset: TimeInterval = -1
+    private var maxOffset: TimeInterval = 0
 
     init(originTimestamp: TimeInterval) {
         self.originTimestamp = originTimestamp
@@ -76,38 +169,63 @@ struct RecordingLatencyTrace: Sendable, Equatable {
         self.init(originTimestamp: now)
     }
 
+    var hasMarkedFirstPartial: Bool {
+        firstPartialReceivedOffset >= 0
+    }
+
+    @inline(__always)
     mutating func mark(_ milestone: Milestone, at timestamp: TimeInterval) {
-        guard offsetsByMilestone[milestone] == nil else {
-            return
+        let offset = max(0, timestamp - originTimestamp)
+        switch milestone {
+        case .recordingStarted:
+            guard recordingStartedOffset < 0 else { return }
+            recordingStartedOffset = offset
+        case .firstPartialReceived:
+            guard firstPartialReceivedOffset < 0 else { return }
+            firstPartialReceivedOffset = offset
+        case .stopRequested:
+            guard stopRequestedOffset < 0 else { return }
+            stopRequestedOffset = offset
+        case .transcriptResolved:
+            guard transcriptResolvedOffset < 0 else { return }
+            transcriptResolvedOffset = offset
+        case .refinementCompleted:
+            guard refinementCompletedOffset < 0 else { return }
+            refinementCompletedOffset = offset
+        case .injectionCompleted:
+            guard injectionCompletedOffset < 0 else { return }
+            injectionCompletedOffset = offset
         }
-        offsetsByMilestone[milestone] = max(0, timestamp - originTimestamp)
+        if offset > maxOffset {
+            maxOffset = offset
+        }
     }
 
     mutating func markNow(_ milestone: Milestone, now: TimeInterval = Self.currentTimestamp()) {
         mark(milestone, at: now)
     }
 
+    @inline(__always)
     func report(
         outcome: Outcome,
         finishedAt timestamp: TimeInterval? = nil
     ) -> Report {
-        let measurements = Milestone.allCases.compactMap { milestone -> Measurement? in
-            guard let offset = offsetsByMilestone[milestone] else {
-                return nil
-            }
-            return Measurement(
-                milestone: milestone,
-                milliseconds: Self.milliseconds(from: offset)
-            )
+        let totalOffset: TimeInterval
+        if let timestamp {
+            totalOffset = max(0, timestamp - originTimestamp)
+        } else {
+            totalOffset = maxOffset
         }
-
-        let defaultFinishedAt = offsetsByMilestone.values.max().map { originTimestamp + $0 } ?? originTimestamp
-        let totalOffset = max(0, (timestamp ?? defaultFinishedAt) - originTimestamp)
 
         return Report(
             outcome: outcome,
-            measurements: measurements,
-            totalMilliseconds: Self.milliseconds(from: totalOffset)
+            totalMilliseconds: Self.milliseconds(from: totalOffset),
+            recordingStartedMs: recordingStartedOffset >= 0 ? Self.milliseconds(from: recordingStartedOffset) : -1,
+            firstPartialReceivedMs: firstPartialReceivedOffset >= 0 ? Self.milliseconds(from: firstPartialReceivedOffset) : -1,
+            stopRequestedMs: stopRequestedOffset >= 0 ? Self.milliseconds(from: stopRequestedOffset) : -1,
+            transcriptResolvedMs: transcriptResolvedOffset >= 0 ? Self.milliseconds(from: transcriptResolvedOffset) : -1,
+            refinementCompletedMs: refinementCompletedOffset >= 0 ? Self.milliseconds(from: refinementCompletedOffset) : -1,
+            injectionCompletedMs: injectionCompletedOffset >= 0 ? Self.milliseconds(from: injectionCompletedOffset) : -1
         )
     }
 

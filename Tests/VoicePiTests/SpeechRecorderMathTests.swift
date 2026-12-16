@@ -94,4 +94,18 @@ struct SpeechRecorderMathTests {
 
         #expect(data == nil)
     }
+
+    @Test
+    @MainActor
+    func makePCM16MonoWAVDataEncodesValidRIFFHeaderAndPayload() {
+        let pcm = Data([0x01, 0x02, 0x03, 0x04, 0x05, 0x06])
+        let wav = SpeechRecorder.makePCM16MonoWAVData(pcmData: pcm, sampleRate: 16_000)
+
+        #expect(wav.count == 44 + pcm.count)
+        #expect(String(data: wav[0..<4], encoding: .ascii) == "RIFF")
+        #expect(String(data: wav[8..<12], encoding: .ascii) == "WAVE")
+        #expect(String(data: wav[12..<16], encoding: .ascii) == "fmt ")
+        #expect(String(data: wav[36..<40], encoding: .ascii) == "data")
+        #expect(wav[44...] == pcm)
+    }
 }

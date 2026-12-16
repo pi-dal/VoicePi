@@ -1,7 +1,10 @@
 import AppKit
 import Foundation
+import os
 
 final class ModeSwitchCapsuleView: NSView {
+    private static let selectionTimingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.2, 1.0)
+
     let title: String
     private(set) var isSelected = false
 
@@ -99,7 +102,7 @@ final class ModeSwitchCapsuleView: NSView {
         if animated {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.22
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.2, 1.0)
+                context.timingFunction = Self.selectionTimingFunction
                 animator().alphaValue = alpha
             }
         } else {
@@ -123,14 +126,26 @@ final class AppearanceAwareView: NSView {
 }
 
 final class WaveformBarsView: NSView {
+    private struct DisplayLinkScheduleState {
+        var isScheduled = false
+        var lastDispatchUptime: Double = 0
+    }
+
+    nonisolated private static let minFrameIntervalSeconds: Double = 1.0 / 40.0
+
     private let weights: [CGFloat] = [0.5, 0.8, 1.0, 0.75, 0.55]
     private let barLayers: [CALayer] = (0..<5).map { _ in CALayer() }
-    private let stateQueue = DispatchQueue(label: "voicepi.waveform.state")
+    private let tickScheduledLock = OSAllocatedUnfairLock(initialState: DisplayLinkScheduleState())
 
-    private var displayLink: CVDisplayLink?
+    nonisolated(unsafe) private var displayLink: CVDisplayLink?
     private var targetLevel: CGFloat = 0.02
     private var smoothedLevel: CGFloat = 0.02
     private var animatedHeights: [CGFloat] = Array(repeating: 6, count: 5)
+    private var jitterState: UInt64 = 0x9E37_79B9_7F4A_7C15
+
+    var isAnimating: Bool {
+        displayLink != nil
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -143,7 +158,10 @@ final class WaveformBarsView: NSView {
     }
 
     deinit {
-        stopDisplayLink()
+        if let link = displayLink {
+            CVDisplayLinkStop(link)
+            displayLink = nil
+        }
     }
 
     override var isFlipped: Bool {
@@ -151,9 +169,14 @@ final class WaveformBarsView: NSView {
     }
 
     func update(level: CGFloat) {
-        let clamped = max(0, min(1, level))
-        stateQueue.async {
-            self.targetLevel = clamped
+        targetLevel = max(0, min(1, level))
+    }
+
+    func setAnimating(_ active: Bool) {
+        if active {
+            startDisplayLinkIfNeeded()
+        } else {
+            stopDisplayLink()
         }
     }
 
@@ -167,7 +190,6 @@ final class WaveformBarsView: NSView {
         layer = CALayer()
         layer?.masksToBounds = false
         setupBars()
-        startDisplayLinkIfNeeded()
     }
 
     private func setupBars() {
@@ -182,9 +204,13 @@ final class WaveformBarsView: NSView {
     }
 
     func applyAppearance(barColor: NSColor) {
+        let cgColor = barColor.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for bar in barLayers {
-            bar.backgroundColor = barColor.cgColor
+            bar.backgroundColor = cgColor
         }
+        CATransaction.commit()
     }
 
     private func startDisplayLinkIfNeeded() {
@@ -197,7 +223,21 @@ final class WaveformBarsView: NSView {
         CVDisplayLinkSetOutputCallback(link, { _, _, _, _, _, context in
             guard let context else { return kCVReturnSuccess }
             let view = Unmanaged<WaveformBarsView>.fromOpaque(context).takeUnretainedValue()
-            DispatchQueue.main.async {
+            let now = CACurrentMediaTime()
+            let shouldSchedule = view.tickScheduledLock.withLock { state -> Bool in
+                if state.isScheduled { return false }
+                if now - state.lastDispatchUptime < WaveformBarsView.minFrameIntervalSeconds {
+                    return false
+                }
+                state.isScheduled = true
+                state.lastDispatchUptime = now
+                return true
+            }
+            guard shouldSchedule else { return kCVReturnSuccess }
+            DispatchQueue.main.async { [weak view] in
+                guard let view else { return }
+                view.tickScheduledLock.withLock { $0.isScheduled = false }
+                guard view.displayLink != nil else { return }
                 view.tick()
             }
             return kCVReturnSuccess
@@ -208,13 +248,28 @@ final class WaveformBarsView: NSView {
     }
 
     private func stopDisplayLink() {
-        guard let displayLink else { return }
-        CVDisplayLinkStop(displayLink)
-        self.displayLink = nil
+        guard let link = displayLink else { return }
+        CVDisplayLinkStop(link)
+        displayLink = nil
+        tickScheduledLock.withLock { state in
+            state.isScheduled = false
+            state.lastDispatchUptime = 0
+        }
+    }
+
+    private func nextJitter() -> CGFloat {
+        // Lightweight xorshift64* avoids per-bar cryptographic RNG syscalls on every frame.
+        var x = jitterState
+        x ^= x >> 12
+        x ^= x << 25
+        x ^= x >> 27
+        jitterState = x
+        let unit = CGFloat((x &* 0x2545_F491_4F6C_DD1D) >> 40) / CGFloat(1 << 24)
+        return (unit * 0.08) - 0.04
     }
 
     private func tick() {
-        let latestTarget = stateQueue.sync { targetLevel }
+        let latestTarget = targetLevel
         let attack: CGFloat = 0.40
         let release: CGFloat = 0.15
         let factor = latestTarget > smoothedLevel ? attack : release
@@ -232,9 +287,11 @@ final class WaveformBarsView: NSView {
         let minHeight: CGFloat = 6
         let maxHeight = availableHeight
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for index in 0..<barLayers.count {
             let bar = barLayers[index]
-            let jitter = CGFloat.random(in: -0.04...0.04)
+            let jitter = nextJitter()
             let weightedLevel = max(0, min(1, smoothedLevel * weights[index] + jitter))
             let visibleLevel = max(0.10, weightedLevel)
             let targetHeight = minHeight + (maxHeight - minHeight) * visibleLevel
@@ -244,16 +301,15 @@ final class WaveformBarsView: NSView {
 
             let x = CGFloat(index) * (barWidth + spacing)
             let y = (availableHeight - finalHeight) / 2
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
             bar.frame = CGRect(x: x, y: y, width: barWidth, height: finalHeight)
-            CATransaction.commit()
         }
+        CATransaction.commit()
     }
 }
 
 final class RefiningDotsView: NSView {
+    private static let pulseTimingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+
     private let dotLayers: [CALayer] = (0..<5).map { _ in CALayer() }
     private let animationKey = "voicepi.refiningDotsPulse"
     private var dotColor = NSColor.white.withAlphaComponent(0.95)
@@ -314,14 +370,14 @@ final class RefiningDotsView: NSView {
         let originX = max(0, (availableWidth - occupiedWidth) / 2)
         let originY = (availableHeight - dotDiameter) / 2
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for (index, dot) in dotLayers.enumerated() {
             let x = originX + CGFloat(index) * (dotDiameter + spacing)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
             dot.frame = CGRect(x: x, y: originY, width: dotDiameter, height: dotDiameter)
             dot.cornerRadius = dotDiameter / 2
-            CATransaction.commit()
         }
+        CATransaction.commit()
     }
 
     private func startAnimating() {
@@ -341,7 +397,7 @@ final class RefiningDotsView: NSView {
             group.duration = 0.92
             group.repeatCount = .infinity
             group.beginTime = CACurrentMediaTime() + Double(index) * 0.08
-            group.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+            group.timingFunction = Self.pulseTimingFunction
             group.isRemovedOnCompletion = false
 
             dot.add(group, forKey: animationKey)
@@ -349,14 +405,14 @@ final class RefiningDotsView: NSView {
     }
 
     private func stopAnimating() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for dot in dotLayers {
             dot.removeAnimation(forKey: animationKey)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
             dot.opacity = 1
             dot.transform = CATransform3DIdentity
-            CATransaction.commit()
         }
+        CATransaction.commit()
     }
 }
 

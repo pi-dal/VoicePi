@@ -3,8 +3,44 @@ import Foundation
 
 @MainActor
 final class ThemedPopUpButton: NSPopUpButton {
+    private static let darkForeground = NSColor(calibratedWhite: 0.93, alpha: 1)
+    private static let lightForeground = NSColor(calibratedWhite: 0.22, alpha: 1)
+    private static let darkBackground = NSColor(
+        calibratedRed: 0x33 / 255.0,
+        green: 0x38 / 255.0,
+        blue: 0x3B / 255.0,
+        alpha: 0.96
+    )
+    private static let lightBackground = NSColor(
+        calibratedRed: 0xF3 / 255.0,
+        green: 0xEE / 255.0,
+        blue: 0xE6 / 255.0,
+        alpha: 0.98
+    )
+    private static let darkBorder = NSColor(calibratedWhite: 1, alpha: 0.055)
+    private static let lightBorder = NSColor(calibratedWhite: 0, alpha: 0.05)
+
+    private static let centeredParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
+    private static let leftParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .left
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
+    fileprivate var cachedLeadingSymbolImage: NSImage?
+    fileprivate var cachedForegroundColor: NSColor = ThemedPopUpButton.lightForeground
+
     var leadingSymbolName: String? {
         didSet {
+            guard oldValue != leadingSymbolName else { return }
+            rebuildCachedLeadingSymbolImage()
             applyAttributedTitles()
             invalidateIntrinsicContentSize()
         }
@@ -37,7 +73,10 @@ final class ThemedPopUpButton: NSPopUpButton {
 
     override func addItem(withTitle title: String) {
         super.addItem(withTitle: title)
-        applyAttributedTitles()
+        if let item = lastItem {
+            styleMenuItem(item, attributes: titleAttributes())
+        }
+        syncSelectedAttributedTitle()
     }
 
     override func addItems(withTitles itemTitles: [String]) {
@@ -47,12 +86,16 @@ final class ThemedPopUpButton: NSPopUpButton {
 
     override func insertItem(withTitle title: String, at index: Int) {
         super.insertItem(withTitle: title, at: index)
-        applyAttributedTitles()
+        if index >= 0 && index < numberOfItems, let item = item(at: index) {
+            styleMenuItem(item, attributes: titleAttributes())
+        }
+        syncSelectedAttributedTitle()
     }
 
     override func removeAllItems() {
         super.removeAllItems()
-        applyAttributedTitles()
+        attributedTitle = NSAttributedString(string: "")
+        needsDisplay = true
     }
 
     private func configure() {
@@ -72,12 +115,14 @@ final class ThemedPopUpButton: NSPopUpButton {
     }
 
     func syncTheme() {
-        let resolvedAppearance = resolvedAppearance()
-        let foregroundColor = resolvedForegroundColor()
-        let backgroundColor = resolvedBackgroundColor()
-        let borderColor = resolvedBorderColor()
-        appearance = resolvedAppearance
-        menu?.appearance = resolvedAppearance
+        let currentAppearance = resolvedAppearance()
+        let isDarkTheme = currentAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let foregroundColor = isDarkTheme ? Self.darkForeground : Self.lightForeground
+        let backgroundColor = isDarkTheme ? Self.darkBackground : Self.lightBackground
+        let borderColor = isDarkTheme ? Self.darkBorder : Self.lightBorder
+        cachedForegroundColor = foregroundColor
+        appearance = currentAppearance
+        menu?.appearance = currentAppearance
         contentTintColor = foregroundColor
         layer?.backgroundColor = backgroundColor.cgColor
         layer?.borderColor = borderColor.cgColor
@@ -86,60 +131,34 @@ final class ThemedPopUpButton: NSPopUpButton {
         applyAttributedTitles(foregroundColor: foregroundColor)
     }
 
-    private func applyAttributedTitles(foregroundColor: NSColor? = nil) {
-        let color = foregroundColor ?? resolvedForegroundColor()
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.alignment = leadingSymbolName == nil ? .center : .left
-        paragraphStyle.lineBreakMode = .byTruncatingTail
-
-        let attributes: [NSAttributedString.Key: Any] = [
+    private func titleAttributes(foregroundColor: NSColor? = nil) -> [NSAttributedString.Key: Any] {
+        let color = foregroundColor ?? cachedForegroundColor
+        return [
             .foregroundColor: color,
             .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
-            .paragraphStyle: paragraphStyle
+            .paragraphStyle: leadingSymbolName == nil ? Self.centeredParagraphStyle : Self.leftParagraphStyle
         ]
+    }
 
-        for item in itemArray {
-            item.attributedTitle = NSAttributedString(string: item.title, attributes: attributes)
-        }
+    private func styleMenuItem(_ item: NSMenuItem, attributes: [NSAttributedString.Key: Any]) {
+        item.attributedTitle = NSAttributedString(string: item.title, attributes: attributes)
+    }
 
+    private func syncSelectedAttributedTitle() {
         if let selectedItem, let selectedTitle = selectedItem.attributedTitle {
             attributedTitle = selectedTitle
         } else {
             attributedTitle = NSAttributedString(string: "")
         }
-
         needsDisplay = true
     }
 
-    fileprivate func resolvedForegroundColor() -> NSColor {
-        let isDarkTheme = resolvedAppearance().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDarkTheme
-            ? NSColor(calibratedWhite: 0.93, alpha: 1)
-            : NSColor(calibratedWhite: 0.22, alpha: 1)
-    }
-
-    private func resolvedBackgroundColor() -> NSColor {
-        let isDarkTheme = resolvedAppearance().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDarkTheme
-            ? NSColor(
-                calibratedRed: 0x33 / 255.0,
-                green: 0x38 / 255.0,
-                blue: 0x3B / 255.0,
-                alpha: 0.96
-            )
-            : NSColor(
-                calibratedRed: 0xF3 / 255.0,
-                green: 0xEE / 255.0,
-                blue: 0xE6 / 255.0,
-                alpha: 0.98
-            )
-    }
-
-    private func resolvedBorderColor() -> NSColor {
-        let isDarkTheme = resolvedAppearance().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDarkTheme
-            ? NSColor(calibratedWhite: 1, alpha: 0.055)
-            : NSColor(calibratedWhite: 0, alpha: 0.05)
+    private func applyAttributedTitles(foregroundColor: NSColor? = nil) {
+        let attributes = titleAttributes(foregroundColor: foregroundColor)
+        for item in itemArray {
+            styleMenuItem(item, attributes: attributes)
+        }
+        syncSelectedAttributedTitle()
     }
 
     private func resolvedAppearance() -> NSAppearance {
@@ -150,13 +169,17 @@ final class ThemedPopUpButton: NSPopUpButton {
             ?? NSAppearance(named: .aqua)!
     }
 
-    fileprivate func resolvedLeadingSymbolImage() -> NSImage? {
-        guard let leadingSymbolName else { return nil }
-        let image = NSImage(
+    private func rebuildCachedLeadingSymbolImage() {
+        guard let leadingSymbolName else {
+            cachedLeadingSymbolImage = nil
+            return
+        }
+        let configured = NSImage(
             systemSymbolName: leadingSymbolName,
-            accessibilityDescription: titleOfSelectedItem ?? leadingSymbolName
-        )
-        return image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+            accessibilityDescription: leadingSymbolName
+        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+        configured?.isTemplate = true
+        cachedLeadingSymbolImage = configured
     }
 }
 
@@ -197,19 +220,15 @@ private final class ThemedPopUpButtonCell: NSPopUpButtonCell {
         let title = attributedTitle
         let titleSize = title.size()
         if let popup = controlView as? ThemedPopUpButton,
-           let icon = popup.resolvedLeadingSymbolImage()?.withSymbolConfiguration(
-                NSImage.SymbolConfiguration(pointSize: leadingIconSize, weight: .medium)
-           ) {
+           let icon = popup.cachedLeadingSymbolImage {
             let iconRect = NSRect(
                 x: cellFrame.minX + leadingIconInset,
                 y: cellFrame.midY - leadingIconSize / 2,
                 width: leadingIconSize,
                 height: leadingIconSize
             )
-            let tintedIcon = icon.copy() as? NSImage
-            tintedIcon?.isTemplate = true
-            popup.resolvedForegroundColor().set()
-            tintedIcon?.draw(
+            popup.cachedForegroundColor.set()
+            icon.draw(
                 in: iconRect.integral,
                 from: .zero,
                 operation: .sourceOver,

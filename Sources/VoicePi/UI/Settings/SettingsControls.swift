@@ -9,12 +9,20 @@ final class StyledSettingsButton: NSButton {
         case navigation
     }
 
+    private static let centeredParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        return style
+    }()
+    private static let easeOutTimingFunction = CAMediaTimingFunction(name: .easeOut)
+
     private let role: Role
     private let navigationHorizontalPadding: CGFloat = 16
     private let navigationVerticalPadding: CGFloat = 8
     private let navigationIndicatorLayer = CALayer()
     private var hoverTrackingArea: NSTrackingArea?
     private var isHovered = false
+    private var lastSizedTitle: String?
 
     init(title: String, role: Role, target: AnyObject?, action: Selector) {
         self.role = role
@@ -73,14 +81,14 @@ final class StyledSettingsButton: NSButton {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        guard role == .navigation else { return }
+        guard role == .navigation, !isHovered else { return }
         isHovered = true
         applyAppearance(isSelected: state == .on)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        guard role == .navigation else { return }
+        guard role == .navigation, isHovered else { return }
         isHovered = false
         applyAppearance(isSelected: state == .on)
     }
@@ -129,14 +137,14 @@ final class StyledSettingsButton: NSButton {
             isHovered: isHovered,
             isHighlighted: isHighlighted
         )
-        let borderAlpha = chrome.border.usingColorSpace(.deviceRGB)?.alphaComponent ?? 0
+        let hasBorder = chrome.border !== NSColor.clear && chrome.border != .clear
         let accentColor = SettingsWindowTheme.palette(for: effectiveAppearance).accent
 
         CATransaction.begin()
         CATransaction.setAnimationDuration(role == .navigation ? 0.12 : 0.0)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        CATransaction.setAnimationTimingFunction(Self.easeOutTimingFunction)
         layer?.backgroundColor = chrome.fill.cgColor
-        layer?.borderWidth = borderAlpha > 0 ? 1 : 0
+        layer?.borderWidth = hasBorder ? 1 : 0
         layer?.borderColor = chrome.border.cgColor
         layer?.shadowColor = chrome.shadowColor.cgColor
         layer?.shadowOpacity = chrome.shadowOpacity
@@ -149,20 +157,20 @@ final class StyledSettingsButton: NSButton {
         }
         CATransaction.commit()
 
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-
         attributedTitle = NSAttributedString(
             string: title,
             attributes: [
                 .foregroundColor: chrome.text,
                 .font: font ?? NSFont.systemFont(ofSize: role == .navigation ? 12 : 13, weight: .semibold),
-                .paragraphStyle: paragraph
+                .paragraphStyle: Self.centeredParagraphStyle
             ]
         )
         contentTintColor = chrome.text
         image?.isTemplate = true
-        invalidateIntrinsicContentSize()
+        if lastSizedTitle != title {
+            lastSizedTitle = title
+            invalidateIntrinsicContentSize()
+        }
     }
 
     override var intrinsicContentSize: NSSize {
@@ -215,6 +223,7 @@ final class AboutActionRowButton: NSButton {
 
         leadingIconView.translatesAutoresizingMaskIntoConstraints = false
         leadingIconView.symbolConfiguration = .init(pointSize: 20, weight: .medium)
+        leadingIconView.image = preferredLeadingIcon()
         leadingIconView.setContentHuggingPriority(.required, for: .horizontal)
         leadingIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -287,18 +296,21 @@ final class AboutActionRowButton: NSButton {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
+        guard !isHovered else { return }
         isHovered = true
         applyAppearance()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        guard isHovered else { return }
         isHovered = false
         applyAppearance()
     }
 
     override var isHighlighted: Bool {
         didSet {
+            guard oldValue != isHighlighted else { return }
             applyAppearance()
         }
     }
@@ -315,10 +327,10 @@ final class AboutActionRowButton: NSButton {
             isHovered: isHovered,
             isHighlighted: isHighlighted
         )
-        let borderAlpha = chrome.border.usingColorSpace(.deviceRGB)?.alphaComponent ?? 0
+        let hasBorder = chrome.border !== NSColor.clear && chrome.border != .clear
 
         layer?.backgroundColor = chrome.fill.cgColor
-        layer?.borderWidth = borderAlpha > 0 ? 1 : 0
+        layer?.borderWidth = hasBorder ? 1 : 0
         layer?.borderColor = chrome.border.cgColor
         layer?.shadowColor = chrome.shadowColor.cgColor
         layer?.shadowOpacity = chrome.shadowOpacity
@@ -328,7 +340,6 @@ final class AboutActionRowButton: NSButton {
 
         let textColor = chrome.text
         titleLabel.textColor = textColor
-        leadingIconView.image = preferredLeadingIcon()
         leadingIconView.contentTintColor = textColor
         trailingIconView.contentTintColor = textColor.withAlphaComponent(0.9)
     }
@@ -373,11 +384,21 @@ final class IconOnlySettingsButton: NSButton {
         wantsLayer = true
         focusRingType = .none
         setButtonType(.momentaryPushIn)
-        imagePosition = .imageOnly
         imageScaling = .scaleProportionallyDown
         title = ""
         toolTip = accessibilityLabel
         setAccessibilityLabel(accessibilityLabel)
+        image = [symbolName, "pencil"]
+            .lazy
+            .compactMap { candidate in
+                NSImage(
+                    systemSymbolName: candidate,
+                    accessibilityDescription: accessibilityLabel
+                )?.withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+            }
+            .first
+        image?.isTemplate = true
+        imagePosition = .imageOnly
         applyAppearance()
     }
 
@@ -399,10 +420,10 @@ final class IconOnlySettingsButton: NSButton {
             isHovered: false,
             isHighlighted: isHighlighted
         )
-        let borderAlpha = chrome.border.usingColorSpace(.deviceRGB)?.alphaComponent ?? 0
+        let hasBorder = chrome.border !== NSColor.clear && chrome.border != .clear
 
         layer?.backgroundColor = chrome.fill.cgColor
-        layer?.borderWidth = borderAlpha > 0 ? 1 : 0
+        layer?.borderWidth = hasBorder ? 1 : 0
         layer?.borderColor = chrome.border.cgColor
         layer?.shadowColor = chrome.shadowColor.cgColor
         layer?.shadowOpacity = chrome.shadowOpacity
@@ -410,17 +431,6 @@ final class IconOnlySettingsButton: NSButton {
         layer?.shadowOffset = chrome.shadowOffset
         layer?.cornerRadius = chrome.cornerRadius
         contentTintColor = chrome.text
-        imagePosition = .imageOnly
-        image = [symbolName, "pencil"]
-            .lazy
-            .compactMap { candidate in
-                NSImage(
-                    systemSymbolName: candidate,
-                    accessibilityDescription: self.iconAccessibilityLabel
-                )?.withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
-            }
-            .first
-        image?.isTemplate = true
     }
 }
 

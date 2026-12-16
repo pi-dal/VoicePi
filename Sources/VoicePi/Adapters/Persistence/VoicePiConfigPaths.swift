@@ -3,13 +3,32 @@ import Foundation
 struct VoicePiConfigPaths: Equatable {
     let rootDirectoryURL: URL
     let configuration: VoicePiFileConfiguration
+    let configFileURL: URL
+    let migrationMarkerURL: URL
+    let userPromptURL: URL
+    let promptPresetsDirectoryURL: URL
+    let dictionaryURL: URL
+    let dictionarySuggestionsURL: URL
+    let processorsURL: URL
+    let promptWorkspaceURL: URL
+    let historyDirectoryURL: URL
 
     init(
         rootDirectoryURL: URL = VoicePiConfigPaths.defaultRootDirectoryURL(),
         configuration: VoicePiFileConfiguration = .init()
     ) {
-        self.rootDirectoryURL = rootDirectoryURL.standardizedFileURL
+        let standardizedRoot = rootDirectoryURL.standardizedFileURL
+        self.rootDirectoryURL = standardizedRoot
         self.configuration = configuration
+        self.configFileURL = standardizedRoot.appendingPathComponent("config.toml", isDirectory: false)
+        self.migrationMarkerURL = standardizedRoot.appendingPathComponent(".migration-version", isDirectory: false)
+        self.userPromptURL = Self.resolvePath(configuration.paths.userPrompt, relativeTo: standardizedRoot, isDirectory: false)
+        self.promptPresetsDirectoryURL = Self.resolvePath(configuration.paths.userPromptsDirectory, relativeTo: standardizedRoot, isDirectory: true)
+        self.dictionaryURL = Self.resolvePath(configuration.paths.dictionary, relativeTo: standardizedRoot, isDirectory: false)
+        self.dictionarySuggestionsURL = Self.resolvePath(configuration.paths.dictionarySuggestions, relativeTo: standardizedRoot, isDirectory: false)
+        self.processorsURL = Self.resolvePath(configuration.paths.processors, relativeTo: standardizedRoot, isDirectory: false)
+        self.promptWorkspaceURL = Self.resolvePath(configuration.paths.promptWorkspace, relativeTo: standardizedRoot, isDirectory: false)
+        self.historyDirectoryURL = Self.resolvePath(configuration.history.directory, relativeTo: standardizedRoot, isDirectory: true)
     }
 
     static func defaultRootDirectoryURL(
@@ -21,22 +40,6 @@ struct VoicePiConfigPaths: Equatable {
             .standardizedFileURL
     }
 
-    var configFileURL: URL {
-        rootDirectoryURL.appendingPathComponent("config.toml", isDirectory: false)
-    }
-
-    var migrationMarkerURL: URL {
-        rootDirectoryURL.appendingPathComponent(".migration-version", isDirectory: false)
-    }
-
-    var userPromptURL: URL {
-        resolvePath(configuration.paths.userPrompt, isDirectory: false)
-    }
-
-    var promptPresetsDirectoryURL: URL {
-        resolvePath(configuration.paths.userPromptsDirectory, isDirectory: true)
-    }
-
     func promptPresetFileURL(for presetID: String) -> URL {
         promptPresetsDirectoryURL.appendingPathComponent(
             Self.promptPresetFilename(for: presetID),
@@ -44,32 +47,23 @@ struct VoicePiConfigPaths: Equatable {
         )
     }
 
-    var dictionaryURL: URL {
-        resolvePath(configuration.paths.dictionary, isDirectory: false)
-    }
-
-    var dictionarySuggestionsURL: URL {
-        resolvePath(configuration.paths.dictionarySuggestions, isDirectory: false)
-    }
-
-    var processorsURL: URL {
-        resolvePath(configuration.paths.processors, isDirectory: false)
-    }
-
-    var promptWorkspaceURL: URL {
-        resolvePath(configuration.paths.promptWorkspace, isDirectory: false)
-    }
-
-    var historyDirectoryURL: URL {
-        resolvePath(configuration.history.directory, isDirectory: true)
-    }
-
     func historyFileURL(for date: Date) -> URL {
         historyDirectoryURL.appendingPathComponent("\(Self.historyMonthString(for: date)).jsonl", isDirectory: false)
     }
 
-    private func resolvePath(_ rawPath: String, isDirectory: Bool) -> URL {
-        let expanded = (rawPath as NSString).expandingTildeInPath
+    private static let utcGregorianCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return calendar
+    }()
+
+    private static let allowedPresetIDCharacters = CharacterSet.alphanumerics
+        .union(CharacterSet(charactersIn: "._-"))
+
+    private static func resolvePath(_ rawPath: String, relativeTo rootDirectoryURL: URL, isDirectory: Bool) -> URL {
+        let expanded = rawPath.hasPrefix("~")
+            ? (rawPath as NSString).expandingTildeInPath
+            : rawPath
         if expanded.hasPrefix("/") {
             return URL(fileURLWithPath: expanded, isDirectory: isDirectory).standardizedFileURL
         }
@@ -80,20 +74,24 @@ struct VoicePiConfigPaths: Equatable {
     }
 
     static func historyMonthString(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM"
-        return formatter.string(from: date)
+        let components = utcGregorianCalendar.dateComponents([.year, .month], from: date)
+        let year = components.year ?? 1970
+        let month = components.month ?? 1
+        let yearString = year >= 1000 ? String(year) : String(format: "%04d", year)
+        return month < 10 ? "\(yearString)-0\(month)" : "\(yearString)-\(month)"
     }
 
     static func promptPresetFilename(for presetID: String) -> String {
         let trimmed = presetID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
-        let scalarView = trimmed.unicodeScalars.map { scalar in
-            allowed.contains(scalar) ? Character(scalar) : "_"
+        var base = ""
+        base.reserveCapacity(trimmed.utf8.count)
+        for scalar in trimmed.unicodeScalars {
+            if allowedPresetIDCharacters.contains(scalar) {
+                base.unicodeScalars.append(scalar)
+            } else {
+                base.append("_")
+            }
         }
-        let base = String(scalarView)
         return (base.isEmpty ? "prompt" : base) + ".json"
     }
 }

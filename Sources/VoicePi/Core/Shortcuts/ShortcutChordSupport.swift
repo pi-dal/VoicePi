@@ -144,14 +144,33 @@ struct ModeCycleSessionState {
 }
 
 struct ShortcutMonitorState {
-    var shortcut: ActivationShortcut
+    var shortcut: ActivationShortcut {
+        didSet {
+            guard oldValue != shortcut else { return }
+            rebuildExpectedKeySlots(from: shortcut.keyCodes)
+            cachedExpectedCGFlags = ShortcutEventSuppression.expectedFlags(for: shortcut)
+        }
+    }
 
+    // ActivationShortcut caps keyCodes at <= 3; inline slots + 3-bit masks avoid heap Set + SipHash on every keystroke.
+    private var keySlot0: UInt16 = 0
+    private var keySlot1: UInt16 = 0
+    private var keySlot2: UInt16 = 0
+    private var expectedKeyMask: UInt8 = 0
+    private var pressedKeyMask: UInt8 = 0
+    private var cachedExpectedCGFlags: CGEventFlags
     private var currentFlags: CGEventFlags = []
-    private var pressedKeyCodes: Set<UInt16> = []
     private var isShortcutActive = false
 
     init(shortcut: ActivationShortcut) {
         self.shortcut = shortcut
+        self.cachedExpectedCGFlags = ShortcutEventSuppression.expectedFlags(for: shortcut)
+        rebuildExpectedKeySlots(from: shortcut.keyCodes)
+    }
+
+    @inline(__always)
+    func expectsKeyCode(_ keyCode: UInt16) -> Bool {
+        keyBit(for: keyCode) != 0
     }
 
     mutating func handleFlagsChanged(flags: CGEventFlags) -> ShortcutMonitorResult {
@@ -162,8 +181,9 @@ struct ShortcutMonitorState {
     mutating func handleKeyDown(_ keyCode: UInt16, flags: CGEventFlags) -> ShortcutMonitorResult {
         currentFlags = flags
 
-        if expectedKeyCodes.contains(keyCode) {
-            pressedKeyCodes.insert(keyCode)
+        let bit = keyBit(for: keyCode)
+        if bit != 0 {
+            pressedKeyMask |= bit
         }
 
         return updateActivationState()
@@ -172,8 +192,9 @@ struct ShortcutMonitorState {
     mutating func handleKeyUp(_ keyCode: UInt16, flags: CGEventFlags) -> ShortcutMonitorResult {
         currentFlags = flags
 
-        if expectedKeyCodes.contains(keyCode) {
-            pressedKeyCodes.remove(keyCode)
+        let bit = keyBit(for: keyCode)
+        if bit != 0 {
+            pressedKeyMask &= ~bit
         }
 
         return updateActivationState()
@@ -181,12 +202,44 @@ struct ShortcutMonitorState {
 
     mutating func reset() {
         currentFlags = []
-        pressedKeyCodes = []
+        pressedKeyMask = 0
         isShortcutActive = false
     }
 
-    var expectedKeyCodes: Set<UInt16> {
-        Set(shortcut.keyCodes)
+    private mutating func rebuildExpectedKeySlots(from keyCodes: [UInt16]) {
+        keySlot0 = 0
+        keySlot1 = 0
+        keySlot2 = 0
+        var count = 0
+        for code in keyCodes {
+            if count == 0 {
+                keySlot0 = code
+                count = 1
+            } else if count == 1 {
+                if code != keySlot0 {
+                    keySlot1 = code
+                    count = 2
+                }
+            } else if count == 2 {
+                if code != keySlot0 && code != keySlot1 {
+                    keySlot2 = code
+                    count = 3
+                }
+            } else {
+                break
+            }
+        }
+        expectedKeyMask = UInt8((1 << count) - 1)
+        pressedKeyMask &= expectedKeyMask
+    }
+
+    @inline(__always)
+    private func keyBit(for keyCode: UInt16) -> UInt8 {
+        if expectedKeyMask == 0 { return 0 }
+        if keyCode == keySlot0 { return 0x01 }
+        if (expectedKeyMask & 0x02) != 0 && keyCode == keySlot1 { return 0x02 }
+        if (expectedKeyMask & 0x04) != 0 && keyCode == keySlot2 { return 0x04 }
+        return 0
     }
 
     private mutating func updateActivationState() -> ShortcutMonitorResult {
@@ -205,57 +258,9 @@ struct ShortcutMonitorState {
         return ShortcutMonitorResult(didPress: false, didRelease: false)
     }
 
+    @inline(__always)
     private func matchesCurrentState() -> Bool {
-        normalizedFlags(currentFlags) == expectedCGFlags() && pressedKeyCodes == expectedKeyCodes
-    }
-
-    private func expectedCGFlags() -> CGEventFlags {
-        var flags: CGEventFlags = []
-
-        if shortcut.modifierFlags.contains(.command) {
-            flags.insert(.maskCommand)
-        }
-        if shortcut.modifierFlags.contains(.option) {
-            flags.insert(.maskAlternate)
-        }
-        if shortcut.modifierFlags.contains(.control) {
-            flags.insert(.maskControl)
-        }
-        if shortcut.modifierFlags.contains(.shift) {
-            flags.insert(.maskShift)
-        }
-        if shortcut.modifierFlags.contains(.capsLock) {
-            flags.insert(.maskAlphaShift)
-        }
-        if shortcut.modifierFlags.contains(.function) {
-            flags.insert(.maskSecondaryFn)
-        }
-
-        return flags
-    }
-
-    private func normalizedFlags(_ flags: CGEventFlags) -> CGEventFlags {
-        var normalized: CGEventFlags = []
-
-        if flags.contains(.maskCommand) {
-            normalized.insert(.maskCommand)
-        }
-        if flags.contains(.maskAlternate) {
-            normalized.insert(.maskAlternate)
-        }
-        if flags.contains(.maskControl) {
-            normalized.insert(.maskControl)
-        }
-        if flags.contains(.maskShift) {
-            normalized.insert(.maskShift)
-        }
-        if flags.contains(.maskAlphaShift) {
-            normalized.insert(.maskAlphaShift)
-        }
-        if flags.contains(.maskSecondaryFn) {
-            normalized.insert(.maskSecondaryFn)
-        }
-
-        return normalized
+        pressedKeyMask == expectedKeyMask
+            && ShortcutEventSuppression.normalizedFlags(currentFlags) == cachedExpectedCGFlags
     }
 }

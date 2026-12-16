@@ -165,13 +165,32 @@ private final class SelectionRegenerateHintActionButtonCell: NSButtonCell {
 }
 
 private final class SelectionRegenerateHintActionButton: NSButton {
+    private static let hoverTimingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+
     private var trackingAreaRef: NSTrackingArea?
     private var isHovering = false
+    private var lastRenderedTitle: String?
+    private var lastRenderedHoverStyle: Bool?
 
     var palette: SelectionRegenerateHintPalette? {
         didSet {
+            lastRenderedTitle = nil
+            lastRenderedHoverStyle = nil
             syncAppearance(animated: false)
         }
+    }
+
+    func resetHoverState() {
+        guard isHovering else { return }
+        isHovering = false
+        syncAppearance(animated: false)
+    }
+
+    func updateActionTitleIfNeeded(_ newTitle: String) {
+        guard title != newTitle else { return }
+        title = newTitle
+        lastRenderedTitle = nil
+        syncAppearance(animated: false)
     }
 
     override init(frame frameRect: NSRect) {
@@ -196,18 +215,21 @@ private final class SelectionRegenerateHintActionButton: NSButton {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
+        guard !isHovering else { return }
         isHovering = true
         syncAppearance(animated: true)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        guard isHovering else { return }
         isHovering = false
         syncAppearance(animated: true)
     }
 
     override var isHighlighted: Bool {
         didSet {
+            guard oldValue != isHighlighted else { return }
             syncAppearance(animated: true)
         }
     }
@@ -235,6 +257,12 @@ private final class SelectionRegenerateHintActionButton: NSButton {
         guard let palette else { return }
 
         let useHoverStyle = isHovering || isHighlighted
+        if lastRenderedHoverStyle == useHoverStyle && lastRenderedTitle == title {
+            return
+        }
+        lastRenderedHoverStyle = useHoverStyle
+        lastRenderedTitle = title
+
         let backgroundColor = useHoverStyle
             ? palette.primaryButtonHoverBackgroundColor
             : palette.primaryButtonBackgroundColor
@@ -257,7 +285,7 @@ private final class SelectionRegenerateHintActionButton: NSButton {
         if animated {
             CATransaction.begin()
             CATransaction.setAnimationDuration(0.14)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1))
+            CATransaction.setAnimationTimingFunction(Self.hoverTimingFunction)
             applyChanges()
             CATransaction.commit()
         } else {
@@ -280,10 +308,12 @@ private final class SelectionRegenerateHintActionButton: NSButton {
 
 @MainActor
 final class SelectionRegenerateHintController: NSWindowController {
+    private static let showTimingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+
     private let panelWidth: CGFloat = 312
     private let panelHeight: CGFloat = 96
 
-    private let rootView = NSView()
+    private let rootView = AppearanceAwareView()
     private let blurView = PanelSurfaceView()
     private let contentStackView = NSStackView()
     private let textStackView = NSStackView()
@@ -295,6 +325,7 @@ final class SelectionRegenerateHintController: NSWindowController {
 
     private(set) var currentPayload: SelectionRegenerateHintPayload?
     private(set) var lastPresentedSessionID: UUID?
+    private var presentationGeneration: UInt64 = 0
 
     var onPrimaryAction: ((SelectionRegenerateHintPayload) -> Void)?
 
@@ -315,7 +346,7 @@ final class SelectionRegenerateHintController: NSWindowController {
             contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
-            defer: false
+            defer: true
         )
 
         panel.isFloatingPanel = true
@@ -351,12 +382,15 @@ final class SelectionRegenerateHintController: NSWindowController {
             return
         }
 
+        presentationGeneration &+= 1
+        let expectedGeneration = presentationGeneration
         currentPayload = payload
         lastPresentedSessionID = payload.sessionID
-        hintLabel.stringValue = payload.hintText
-        actionButton.title = payload.actionTitle
+        if hintLabel.stringValue != payload.hintText {
+            hintLabel.stringValue = payload.hintText
+        }
+        actionButton.updateActionTitleIfNeeded(payload.actionTitle)
         applyPreviewText(for: payload.selectedText)
-        syncAppearance()
         positionPanel(anchorRectInScreen: payload.anchorRectInScreen)
 
         guard let panel = window else { return }
@@ -366,6 +400,7 @@ final class SelectionRegenerateHintController: NSWindowController {
             return
         }
         if panel.isVisible {
+            panel.alphaValue = 1
             panel.orderFrontRegardless()
             return
         }
@@ -374,12 +409,19 @@ final class SelectionRegenerateHintController: NSWindowController {
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+            context.timingFunction = Self.showTimingFunction
             panel.animator().alphaValue = 1
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.presentationGeneration == expectedGeneration else { return }
+                panel.alphaValue = 1
+            }
         }
     }
 
     func hide() {
+        presentationGeneration &+= 1
+        actionButton.resetHoverState()
         guard let panel = window else { return }
         panel.orderOut(nil)
         panel.alphaValue = 1
@@ -399,6 +441,9 @@ final class SelectionRegenerateHintController: NSWindowController {
 
     private func buildUI() {
         rootView.wantsLayer = true
+        rootView.onAppearanceChange = { [weak self] in
+            self?.syncAppearance()
+        }
 
         blurView.translatesAutoresizingMaskIntoConstraints = false
         blurView.layer?.cornerRadius = 18
@@ -471,6 +516,7 @@ final class SelectionRegenerateHintController: NSWindowController {
             actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 116),
             actionButton.heightAnchor.constraint(equalToConstant: 34)
         ])
+        syncAppearance()
     }
 
     private func syncAppearance() {
@@ -496,8 +542,7 @@ final class SelectionRegenerateHintController: NSWindowController {
             anchorRectInScreen: anchorRectInScreen,
             panelSize: NSSize(width: panelWidth, height: panelHeight)
         )
-        panel.setFrameOrigin(frame.origin)
-        panel.setContentSize(NSSize(width: panelWidth, height: panelHeight))
+        panel.setFrame(frame, display: true)
     }
 
     private func visibleFrame(for anchorRectInScreen: NSRect?) -> NSRect {
@@ -520,10 +565,10 @@ final class SelectionRegenerateHintController: NSWindowController {
     }
 
     private func buildPreview(from text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = DictionaryNormalization.trimmed(text)
         guard !trimmed.isEmpty else { return nil }
         let maximum = 96
-        if trimmed.count <= maximum {
+        if trimmed.utf8.count <= maximum || trimmed.count <= maximum {
             return trimmed
         }
         return String(trimmed.prefix(maximum)) + "…"

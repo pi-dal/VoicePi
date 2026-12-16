@@ -1340,6 +1340,164 @@ struct SettingsWindowLayoutTests {
     }
 
     @Test
+    func externalProcessorManagerSheetShowsACPControlsAndPersistsEdits() throws {
+        let defaults = UserDefaults(
+            suiteName: "VoicePiTests.externalProcessorManagerSheetShowsACPControlsAndPersistsEdits.\(UUID().uuidString)"
+        )!
+        let model = AppModel(defaults: defaults)
+        let entry = ExternalProcessorEntry(
+            name: "OpenCode",
+            kind: .acp,
+            executablePath: "opencode",
+            additionalArguments: [ExternalProcessorArgument(value: "acp")],
+            isEnabled: true,
+            acpPermissionPolicy: .allowReadOnly,
+            acpWorkingDirectory: "/tmp/workspace"
+        )
+        model.setExternalProcessorEntries([entry])
+        model.setSelectedExternalProcessorEntryID(entry.id)
+
+        let controller = SettingsWindowController(model: model, delegate: nil)
+        controller.openExternalProcessorManagerSheetFromShortcut()
+
+        let sheetContentView = try #require(controller.externalProcessorManagerSheetContentViewForTesting)
+        sheetContentView.layoutSubtreeIfNeeded()
+
+        let labels = Set(findLabels(in: sheetContentView) { _ in true }.map(\.stringValue))
+        #expect(labels.contains("Permissions"))
+        #expect(labels.contains("Working Dir"))
+        #expect(labels.contains("opencode acp  ·  ACP (Read-Only)"))
+
+        let executableField = try #require(controller.externalProcessorManagerExecutablePathFields[entry.id])
+        #expect(executableField.placeholderString == "opencode / claude-code-acp / codex-acp")
+
+        let permissionPopup = try #require(controller.externalProcessorManagerPermissionPopups[entry.id])
+        let readOnlyIndex = try #require(ACPPermissionPolicy.allCases.firstIndex(of: .allowReadOnly))
+        #expect(permissionPopup.indexOfSelectedItem == readOnlyIndex)
+
+        let workingDirField = try #require(controller.externalProcessorManagerWorkingDirectoryFields[entry.id])
+        #expect(workingDirField.stringValue == "/tmp/workspace")
+        #expect(workingDirField.placeholderString == "Default (~)")
+
+        let allowAllIndex = try #require(ACPPermissionPolicy.allCases.firstIndex(of: .allowAll))
+        permissionPopup.selectItem(at: allowAllIndex)
+        workingDirField.stringValue = "   "
+        controller.externalProcessorPermissionPolicyChanged(permissionPopup)
+
+        #expect(model.externalProcessorEntries.first?.acpPermissionPolicy == .allowAll)
+        #expect(model.externalProcessorEntries.first?.acpWorkingDirectory == nil)
+
+        let updatedSheetView = try #require(controller.externalProcessorManagerSheetContentViewForTesting)
+        let updatedLabels = Set(findLabels(in: updatedSheetView) { _ in true }.map(\.stringValue))
+        #expect(updatedLabels.contains("opencode acp  ·  ACP (Allow All)"))
+
+        let kindPopup = try #require(controller.externalProcessorManagerKindPopups[entry.id])
+        let almaIndex = try #require(ExternalProcessorKind.allCases.firstIndex(of: .almaCLI))
+        kindPopup.selectItem(at: almaIndex)
+        controller.externalProcessorKindChanged(kindPopup)
+
+        let almaSheetView = try #require(controller.externalProcessorManagerSheetContentViewForTesting)
+        let almaLabels = Set(findLabels(in: almaSheetView) { _ in true }.map(\.stringValue))
+        #expect(!almaLabels.contains("Permissions"))
+        #expect(!almaLabels.contains("Working Dir"))
+
+        controller.closeExternalProcessorManagerSheet()
+        #expect(controller.externalProcessorManagerPermissionPopups.isEmpty)
+        #expect(controller.externalProcessorManagerWorkingDirectoryFields.isEmpty)
+    }
+
+    @Test
+    func externalProcessorManagerSheetShowsAndPersistsACPModelFieldAndClearsOnClose() throws {
+        let defaults = UserDefaults(
+            suiteName: "VoicePiTests.externalProcessorManagerSheetShowsAndPersistsACPModelFieldAndClearsOnClose.\(UUID().uuidString)"
+        )!
+        let model = AppModel(defaults: defaults)
+        let entry = ExternalProcessorEntry(
+            name: "Claude Code",
+            kind: .acp,
+            executablePath: "claude-code-acp",
+            isEnabled: true,
+            acpPermissionPolicy: .allowReadOnly,
+            acpModel: "claude-sonnet-4"
+        )
+        model.setExternalProcessorEntries([entry])
+        model.setSelectedExternalProcessorEntryID(entry.id)
+
+        let controller = SettingsWindowController(model: model, delegate: nil)
+        controller.openExternalProcessorManagerSheetFromShortcut()
+
+        let sheetContentView = try #require(controller.externalProcessorManagerSheetContentViewForTesting)
+        sheetContentView.layoutSubtreeIfNeeded()
+
+        let labels = Set(findLabels(in: sheetContentView) { _ in true }.map(\.stringValue))
+        #expect(labels.contains("Model"))
+        #expect(labels.contains("claude-code-acp  ·  ACP (Read-Only · claude-sonnet-4)"))
+
+        let modelField = try #require(controller.externalProcessorManagerModelFields[entry.id])
+        #expect(modelField.stringValue == "claude-sonnet-4")
+        #expect(modelField.placeholderString == "Default (agent setting)")
+
+        modelField.stringValue = "claude-opus-4"
+        controller.externalProcessorModelChanged(modelField)
+        #expect(model.externalProcessorEntries.first?.acpModel == "claude-opus-4")
+
+        modelField.stringValue = "   "
+        controller.externalProcessorModelChanged(modelField)
+        #expect(model.externalProcessorEntries.first?.acpModel == nil)
+
+        controller.closeExternalProcessorManagerSheet()
+        #expect(controller.externalProcessorManagerModelFields.isEmpty)
+    }
+
+    @Test
+    func externalProcessorsPageAndManagerDetectACPImportsInstalledAgentsWithFeedback() throws {
+        let defaults = UserDefaults(
+            suiteName: "VoicePiTests.externalProcessorsPageAndManagerDetectACPImportsInstalledAgentsWithFeedback.\(UUID().uuidString)"
+        )!
+        let model = AppModel(defaults: defaults)
+        let controller = SettingsWindowController(model: model, delegate: nil)
+        controller.detectInstalledACPAgentsProvider = {
+            [
+                DetectedACPAgent(
+                    preset: ACPAgentPreset(id: "claude", name: "Claude Code", executableName: "claude-code-acp", arguments: []),
+                    resolvedExecutablePath: "/usr/local/bin/claude-code-acp"
+                ),
+                DetectedACPAgent(
+                    preset: ACPAgentPreset(id: "opencode", name: "OpenCode", executableName: "opencode", arguments: ["acp"]),
+                    resolvedExecutablePath: "/Users/tester/.opencode/bin/opencode"
+                )
+            ]
+        }
+
+        controller.show(section: .externalProcessors)
+        let contentView = try #require(controller.window?.contentView)
+        contentView.layoutSubtreeIfNeeded()
+
+        let pageDetectButton = try #require(findButton(in: contentView, title: "Detect ACP"))
+        controller.detectACPAgentsFromPage()
+
+        #expect(model.externalProcessorEntries.map(\.name) == ["Claude Code", "OpenCode"])
+        #expect(model.selectedExternalProcessorEntryID == model.externalProcessorEntries.first?.id)
+        #expect(controller.externalProcessorsStatusLabel.isHidden == false)
+        #expect(controller.externalProcessorsStatusLabel.stringValue == "Added 2 ACP agents: Claude Code, OpenCode.")
+        #expect(pageDetectButton.title == "Detect ACP")
+
+        // Second run inside manager sheet must deduplicate and report already configured.
+        controller.openExternalProcessorManagerSheetFromShortcut()
+        let sheetContentView = try #require(controller.externalProcessorManagerSheetContentViewForTesting)
+        sheetContentView.layoutSubtreeIfNeeded()
+        #expect(findButton(in: sheetContentView, title: "Detect ACP") != nil)
+
+        controller.detectACPAgentsInManager()
+        #expect(model.externalProcessorEntries.count == 2)
+        #expect(
+            controller.externalProcessorManagerFeedbackLabel?.stringValue
+                == "All detected ACP agents are already configured."
+        )
+        controller.closeExternalProcessorManagerSheet()
+    }
+
+    @Test
     func settingsContentDoesNotRepeatBrandHeaderInsideWindowBody() throws {
         let defaults = UserDefaults(
             suiteName: "VoicePiTests.settingsContentDoesNotRepeatBrandHeaderInsideWindowBody.\(UUID().uuidString)"

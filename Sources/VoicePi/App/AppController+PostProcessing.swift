@@ -4,6 +4,7 @@ import AVFoundation
 import ApplicationServices
 import Combine
 import Foundation
+import os
 import Speech
 
 @MainActor
@@ -46,10 +47,12 @@ extension AppController {
     }
 
     func resolveBatchTranscriptAfterRecording(localFallback: String) async -> String {
+        let resolvedAudioURL = speechRecorder.materializeFallbackWAVFileIfNeeded()
+            ?? speechRecorder.latestAudioFileURL
         return await AppWorkflowSupport.resolveTranscriptAfterRecording(
             backend: model.asrBackend,
             localFallback: localFallback,
-            audioURL: speechRecorder.latestAudioFileURL,
+            audioURL: resolvedAudioURL,
             language: model.selectedLanguage,
             configuration: model.remoteASRConfiguration,
             remoteASR: remoteASRClient,
@@ -82,6 +85,7 @@ extension AppController {
         let realtimeCoordinator = realtimeASRSessionCoordinator
         let framePump = RealtimeAudioFramePump(
             maximumPendingBytes: RealtimeASRSessionCoordinator.preconnectBufferByteLimit,
+            coalesceChunkBytes: 3_200,
             handler: { frame in
                 await realtimeCoordinator.handleCapturedFrame(frame)
             },
@@ -124,7 +128,8 @@ extension AppController {
     }
 
     func updateRealtimeOverlayTranscript(_ text: String) {
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if activeRecordingLatencyTrace?.hasMarkedFirstPartial != true,
+           !DictionaryNormalization.trimmed(text).isEmpty {
             markActiveRecordingLatency(.firstPartialReceived)
         }
         publishRecordingOverlayUpdate(
@@ -227,7 +232,14 @@ extension AppController {
             return nil
         }
 
-        let destination = promptDestinationInspector.currentDestinationContext()
+        let destination: PromptDestinationContext?
+        if model.promptWorkspace.strictModeEnabled && model.promptWorkspace.hasUserDestinationBindings {
+            destination = promptDestinationInspector.currentDestinationContext { bundleID in
+                model.shouldQueryWebsiteHostForDestination(bundleID: bundleID)
+            }
+        } else {
+            destination = nil
+        }
         return model.resolvedPromptPreset(for: .voicePi, destination: destination)
     }
 
@@ -249,8 +261,16 @@ extension AppController {
             promptPresetOverrideID: promptPresetOverrideID,
             workflowOverride: workflowOverride ?? activeRecordingWorkflowOverride
         )
+        lastResolvedRefinementPromptPresetID = resolvedPrompt?.presetID
         if effectiveWorkflow.refinementProvider == .externalProcessor {
             await externalProcessorRefiner.resetLastInvocation()
+        }
+
+        let sourcePreviewText = sourceSnapshot?.previewText
+        let updatesFloatingOverlay = refiningPresentationMode == .floatingOverlayAndStatusBar
+        let streamingActive = OSAllocatedUnfairLock(initialState: true)
+        defer {
+            streamingActive.withLock { $0 = false }
         }
 
         return await AppWorkflowSupport.postProcessIfNeeded(
@@ -277,15 +297,34 @@ extension AppController {
                 case .transcribing:
                     break
                 case .refining(let overlayTranscript, let statusText):
-                    if refiningPresentationMode == .floatingOverlayAndStatusBar {
+                    if updatesFloatingOverlay {
                         self.activeFloatingRefiningPresentationStartedAt = Date()
                         self.floatingPanelController.showRefining(
                             transcript: overlayTranscript,
-                            sourcePreviewText: sourceSnapshot?.previewText
+                            sourcePreviewText: sourcePreviewText
                         )
                         self.model.updateOverlayRefining(transcript: overlayTranscript)
                     }
                     self.statusBarController?.setTransientStatus(statusText)
+                }
+            },
+            onStreamingPresentation: { [weak self] presentation in
+                guard streamingActive.withLock({ $0 }) else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, streamingActive.withLock({ $0 }) else { return }
+                    switch presentation {
+                    case .transcribing:
+                        break
+                    case .refining(let overlayTranscript, let statusText):
+                        if updatesFloatingOverlay {
+                            self.floatingPanelController.showRefining(
+                                transcript: overlayTranscript,
+                                sourcePreviewText: sourcePreviewText
+                            )
+                            self.model.updateOverlayRefining(transcript: overlayTranscript)
+                        }
+                        self.statusBarController?.setTransientStatus(statusText)
+                    }
                 }
             },
             onError: { [weak self] message in

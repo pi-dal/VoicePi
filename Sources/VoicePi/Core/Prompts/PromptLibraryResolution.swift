@@ -1,28 +1,30 @@
-import AppKit
 import Foundation
 
 struct PromptLibrary: Equatable {
     static let bundledResourceBundleName = "VoicePi_VoicePi"
 
+    private static let defaultBundledLock = NSLock()
+    private static var cachedDefaultBundled: PromptLibrary?
+
     let optionGroups: [String: PromptOptionGroup]
     let profiles: [String: PromptProfile]
     let fragments: [String: PromptFragment]
     let appPolicies: [PromptAppID: PromptAppPolicy]
+    let starterPresets: [PromptPreset]
+    private let starterPresetsByID: [String: PromptPreset]
 
-    func policy(for appID: PromptAppID) -> PromptAppPolicy? {
-        appPolicies[appID]
-    }
+    init(
+        optionGroups: [String: PromptOptionGroup],
+        profiles: [String: PromptProfile],
+        fragments: [String: PromptFragment],
+        appPolicies: [PromptAppID: PromptAppPolicy]
+    ) {
+        self.optionGroups = optionGroups
+        self.profiles = profiles
+        self.fragments = fragments
+        self.appPolicies = appPolicies
 
-    func profile(id: String) -> PromptProfile? {
-        profiles[id]
-    }
-
-    func fragment(id: String) -> PromptFragment? {
-        fragments[id]
-    }
-
-    var starterPresets: [PromptPreset] {
-        profiles.values
+        let sortedPresets = profiles.values
             .sorted { lhs, rhs in
                 lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             }
@@ -34,9 +36,36 @@ struct PromptLibrary: Equatable {
                     source: .starter
                 )
             }
+        self.starterPresets = sortedPresets
+        self.starterPresetsByID = Dictionary(
+            sortedPresets.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    func policy(for appID: PromptAppID) -> PromptAppPolicy? {
+        appPolicies[appID]
+    }
+
+    func profile(id: String) -> PromptProfile? {
+        profiles[id]
+    }
+
+    func starterPreset(id: String) -> PromptPreset? {
+        starterPresetsByID[id]
+    }
+
+    func fragment(id: String) -> PromptFragment? {
+        fragments[id]
     }
 
     static func loadBundled(bundle: Bundle? = nil) throws -> PromptLibrary {
+        if bundle == nil {
+            if let cached = defaultBundledLock.withLock({ cachedDefaultBundled }) {
+                return cached
+            }
+        }
+
         let resourceContainer = try resolveBundledResourceContainer(from: bundle)
         let decoder = JSONDecoder()
 
@@ -68,12 +97,18 @@ struct PromptLibrary: Equatable {
             )
         }
 
-        return PromptLibrary(
+        let library = PromptLibrary(
             optionGroups: Dictionary(uniqueKeysWithValues: registry.optionGroups.map { ($0.id, $0) }),
             profiles: Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) }),
             fragments: Dictionary(uniqueKeysWithValues: fragments.map { ($0.id, $0) }),
             appPolicies: Dictionary(uniqueKeysWithValues: appPolicies.map { ($0.appID, $0) })
         )
+        if bundle == nil {
+            defaultBundledLock.withLock {
+                cachedDefaultBundled = library
+            }
+        }
+        return library
     }
 
     private static func resolveBundledResourceContainer(from bundle: Bundle?) throws -> PromptResourceContainer {
@@ -143,6 +178,22 @@ struct PromptLibrary: Equatable {
         }
 
         let buildDirectoryURL = currentDirectoryURL.appendingPathComponent(".build", isDirectory: true)
+        let bundleDirectoryName = "\(bundledResourceBundleName).bundle"
+
+        // Probe the standard SwiftPM output directories directly before walking `.build/`.
+        for directSubpath in [
+            "debug/\(bundleDirectoryName)",
+            "arm64-apple-macosx/debug/\(bundleDirectoryName)",
+            "x86_64-apple-macosx/debug/\(bundleDirectoryName)",
+            "release/\(bundleDirectoryName)",
+            "arm64-apple-macosx/release/\(bundleDirectoryName)"
+        ] {
+            let candidateURL = buildDirectoryURL.appendingPathComponent(directSubpath, isDirectory: true)
+            if fileManager.fileExists(atPath: candidateURL.appendingPathComponent("registry.json").path) {
+                return candidateURL
+            }
+        }
+
         guard let enumerator = fileManager.enumerator(
             at: buildDirectoryURL,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -151,9 +202,14 @@ struct PromptLibrary: Equatable {
             return nil
         }
 
-        let bundleDirectoryName = "\(bundledResourceBundleName).bundle"
         for case let candidateURL as URL in enumerator {
-            guard candidateURL.lastPathComponent == bundleDirectoryName else { continue }
+            let name = candidateURL.lastPathComponent
+            if name == "checkouts" || name == "repositories" || name == "artifacts"
+                || name.hasSuffix(".build") || name.hasSuffix(".dSYM") {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard name == bundleDirectoryName else { continue }
             let registryURL = candidateURL.appendingPathComponent("registry.json")
             guard fileManager.fileExists(atPath: registryURL.path) else { continue }
             return candidateURL
@@ -171,7 +227,12 @@ struct PromptLibrary: Equatable {
             throw PromptLibraryError.missingResource("\(name).\(ext)")
         }
 
-        return try Data(contentsOf: url)
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as NSError
+            where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+            throw PromptLibraryError.missingResource("\(name).\(ext)")
+        }
     }
 }
 
@@ -184,9 +245,7 @@ private enum PromptResourceContainer {
         case .bundle(let bundle):
             return bundle.url(forResource: name, withExtension: ext)
         case .directory(let directoryURL):
-            let resourceURL = directoryURL.appendingPathComponent("\(name).\(ext)")
-            guard FileManager.default.fileExists(atPath: resourceURL.path) else { return nil }
-            return resourceURL
+            return directoryURL.appendingPathComponent("\(name).\(ext)")
         }
     }
 }
@@ -201,25 +260,6 @@ struct ResolvedPromptSelection: Equatable {
     let source: PromptSelectionSource
     let title: String?
     let middleSection: String?
-}
-
-enum PromptResolutionDiagnosticError: Equatable {
-    case library(PromptLibraryError)
-    case unknown(String)
-
-    var diagnosticDescription: String {
-        switch self {
-        case .library(let error):
-            return error.diagnosticDescription
-        case .unknown(let message):
-            return "Prompt template resolution failed: \(message)"
-        }
-    }
-}
-
-struct PromptResolutionDiagnostics: Equatable {
-    let resolvedSelection: ResolvedPromptSelection?
-    let error: PromptResolutionDiagnosticError?
 }
 
 enum PromptLibraryError: Error, Equatable {
@@ -277,7 +317,7 @@ enum PromptResolver {
         case .none:
             return .init(source: .appOverride, title: nil, middleSection: nil)
         case .legacyCustom:
-            let trimmed = legacyCustomPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = DictionaryNormalization.trimmed(legacyCustomPrompt)
             return .init(
                 source: .appOverride,
                 title: trimmed.isEmpty ? nil : "Legacy Custom",
@@ -324,7 +364,7 @@ enum PromptResolver {
             throw PromptLibraryError.missingProfile(profileID)
         }
 
-        var sections = [profile.body.trimmingCharacters(in: .whitespacesAndNewlines)]
+        var sections = [DictionaryNormalization.trimmed(profile.body)]
 
         for groupID in profile.optionGroupIDs where policy.visibleOptionGroupIDs.contains(groupID) {
             guard let group = library.optionGroups[groupID] else {
@@ -350,7 +390,7 @@ enum PromptResolver {
                 guard let fragment = library.fragment(id: fragmentID) else {
                     throw PromptLibraryError.missingFragment(fragmentID)
                 }
-                sections.append(fragment.body.trimmingCharacters(in: .whitespacesAndNewlines))
+                sections.append(DictionaryNormalization.trimmed(fragment.body))
             }
         }
 

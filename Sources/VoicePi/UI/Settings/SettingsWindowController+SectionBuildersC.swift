@@ -14,26 +14,6 @@ extension SettingsWindowController {
         return button
     }
 
-    func makeActionCard(title: String, description: String, actions: [NSButton], verticalActions: Bool = false) -> NSView {
-        let card = makeCardView()
-        let actionRow = makeButtonGroup(actions)
-        actionRow.orientation = verticalActions ? .vertical : .horizontal
-        actionRow.spacing = verticalActions ? 8 : 10
-        actionRow.alignment = verticalActions ? .leading : .centerY
-
-        let stack = NSStackView(views: [
-            makeSectionTitle(title),
-            makeBodyLabel(description),
-            actionRow
-        ])
-        stack.orientation = .vertical
-        stack.spacing = SettingsLayoutMetrics.pageSpacing - 2
-        stack.alignment = .leading
-
-        pinCardContent(stack, into: card)
-        return card
-    }
-
     func makeHistorySessionHeaderView() -> NSView {
         let row = NSStackView(views: [NSView(), historySessionCountLabel])
         row.orientation = .horizontal
@@ -314,13 +294,21 @@ extension SettingsWindowController {
     func selectDictionaryCollectionFromCard(_ sender: NSClickGestureRecognizer) {
         guard
             let view = sender.view,
-            let selection = dictionaryCollectionLookup[ObjectIdentifier(view)]
+            let selection = dictionaryCollectionLookup[ObjectIdentifier(view)],
+            selection != dictionarySelectedCollection
         else {
             return
         }
 
         dictionarySelectedCollection = selection
-        refreshDictionarySection()
+        applyDictionaryCollectionSelectionState()
+        if dictionarySelectedCollection == .suggestions {
+            rebuildDictionarySuggestionRows()
+            syncDictionaryContentPresentation(filteredCount: 0)
+        } else {
+            let filteredCount = rebuildDictionaryTermRows()
+            syncDictionaryContentPresentation(filteredCount: filteredCount)
+        }
     }
 
     func makeDictionaryTagBadge(text: String, isActive: Bool) -> NSView {
@@ -487,12 +475,37 @@ extension SettingsWindowController {
     }
 
     func currentFilteredHistoryEntries() -> [HistoryEntry] {
-        SettingsWindowSupport.filteredHistoryEntries(
-            model.historyEntries,
-            query: historySearchField.stringValue,
+        let entries = model.historyEntries
+        let query = historySearchField.stringValue
+        let sourceAddress = entries.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress) }
+        let now = Date()
+
+        if cachedFilteredHistoryValid,
+           cachedFilteredHistorySource.count == entries.count,
+           cachedFilteredHistorySourceAddress == sourceAddress,
+           cachedFilteredHistoryQuery == query,
+           cachedFilteredHistoryDateFilter == historyDateFilter,
+           cachedFilteredHistorySortOrder == historySortOrder,
+           (historyDateFilter == .allDates || now.timeIntervalSince(cachedFilteredHistoryTimestamp) < 60) {
+            return cachedFilteredHistoryEntries
+        }
+
+        let filtered = SettingsWindowSupport.filteredHistoryEntries(
+            entries,
+            query: query,
             dateFilter: historyDateFilter,
-            sortOrder: historySortOrder
+            sortOrder: historySortOrder,
+            now: now
         )
+        cachedFilteredHistorySource = entries
+        cachedFilteredHistorySourceAddress = sourceAddress
+        cachedFilteredHistoryQuery = query
+        cachedFilteredHistoryDateFilter = historyDateFilter
+        cachedFilteredHistorySortOrder = historySortOrder
+        cachedFilteredHistoryTimestamp = now
+        cachedFilteredHistoryEntries = filtered
+        cachedFilteredHistoryValid = true
+        return filtered
     }
 
     func rebuildHistoryPagination(totalPages: Int) {
@@ -652,46 +665,6 @@ extension SettingsWindowController {
         let targetHeight = (CGFloat(visibleRows) * rowHeight)
             + (CGFloat(max(0, visibleRows - 1)) * dictionarySuggestionRowsStack.spacing)
         constraint.constant = min(188, max(56, targetHeight))
-    }
-
-    func makeDictionaryTermsCard(
-        headerSupplementaryView: NSView,
-        rowsScrollView: NSScrollView
-    ) -> NSView {
-        let card = makeCardView()
-        let stack = NSStackView(views: [
-            makeSectionTitle("Terms"),
-            headerSupplementaryView,
-            rowsScrollView
-        ])
-        stack.orientation = .vertical
-        stack.spacing = 8
-        stack.alignment = .leading
-        headerSupplementaryView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        rowsScrollView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        pinCardContent(stack, into: card)
-        return card
-    }
-
-    func makeDictionaryCollectionCard(
-        title: String,
-        headerSupplementaryView: NSView? = nil,
-        listContainerView: NSView
-    ) -> NSView {
-        let card = makeCardView()
-        var views: [NSView] = [makeSectionTitle(title)]
-        if let headerSupplementaryView {
-            views.append(headerSupplementaryView)
-        }
-        views.append(listContainerView)
-
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.spacing = 8
-        stack.alignment = .leading
-        listContainerView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        pinCardContent(stack, into: card)
-        return card
     }
 
 }

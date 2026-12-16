@@ -31,6 +31,8 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
     private var terminalError: RemoteASRStreamingError?
     private var finishSent = false
     private var eventsFinished = false
+    private var finalResultContinuation: CheckedContinuation<String, Error>?
+    private var finalResultTimeoutTask: Task<Void, Never>?
 
     init(
         transportFactory: @escaping TransportFactory = { request in
@@ -116,8 +118,11 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
                 configuration: configuration,
                 requestID: requestID
             )
-            try await transport.sendBinary(startFrame)
-            try await waitForConnectionAck(timeoutSeconds: connectTimeoutSeconds)
+            try await sendStartAndWaitForAck(
+                transport: transport,
+                startFrame: startFrame,
+                timeoutSeconds: connectTimeoutSeconds
+            )
         } catch {
             let mapped = RealtimeASRStreamingErrorMapper.mapConnectError(error)
             state = mapped == .cancelled ? .cancelled : .failed
@@ -158,6 +163,9 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
 
         do {
             for chunk in chunks {
+                guard !finishSent, state == .connected else {
+                    return
+                }
                 let binaryFrame = VolcengineRealtimeProtocol.makeAudioFrame(
                     sequence: nextSequence,
                     audioChunk: chunk,
@@ -195,23 +203,26 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
                 incoming: Data(),
                 flushTail: true
             )
-            for chunk in tailChunks {
-                let binaryFrame = VolcengineRealtimeProtocol.makeAudioFrame(
+            if tailChunks.isEmpty {
+                let finishFrame = VolcengineRealtimeProtocol.makeAudioFrame(
                     sequence: nextSequence,
-                    audioChunk: chunk,
-                    isFinal: false
+                    audioChunk: Data(),
+                    isFinal: true
                 )
                 nextSequence += 1
-                try await transport.sendBinary(binaryFrame)
+                try await transport.sendBinary(finishFrame)
+            } else {
+                for (index, chunk) in tailChunks.enumerated() {
+                    let isLast = index == tailChunks.count - 1
+                    let binaryFrame = VolcengineRealtimeProtocol.makeAudioFrame(
+                        sequence: nextSequence,
+                        audioChunk: chunk,
+                        isFinal: isLast
+                    )
+                    nextSequence += 1
+                    try await transport.sendBinary(binaryFrame)
+                }
             }
-
-            let finishFrame = VolcengineRealtimeProtocol.makeAudioFrame(
-                sequence: nextSequence,
-                audioChunk: Data(),
-                isFinal: true
-            )
-            nextSequence += 1
-            try await transport.sendBinary(finishFrame)
         } catch {
             let mapped = RemoteASRStreamingError.streamSendFailed(error.localizedDescription)
             terminalError = mapped
@@ -239,34 +250,65 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
             throw terminalError
         }
 
-        var elapsed: Double = 0
-        while elapsed < timeoutSeconds {
-            if let finalText, !finalText.isEmpty {
-                return finalText
-            }
-            if let terminalError {
-                throw terminalError
-            }
+        let realtimeClock = clock
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: RemoteASRStreamingError.cancelled)
+                    return
+                }
+                if let finalText, !finalText.isEmpty {
+                    continuation.resume(returning: finalText)
+                    return
+                }
+                if let terminalError {
+                    continuation.resume(throwing: terminalError)
+                    return
+                }
+                if let existing = finalResultContinuation {
+                    finalResultContinuation = nil
+                    existing.resume(throwing: RemoteASRStreamingError.cancelled)
+                }
 
-            let remaining = timeoutSeconds - elapsed
-            let step = min(0.02, max(remaining, 0))
-            if step == 0 { break }
-
-            do {
-                try await clock.sleep(seconds: step)
-            } catch {
-                throw RemoteASRStreamingError.finalTimeout
+                finalResultContinuation = continuation
+                finalResultTimeoutTask?.cancel()
+                finalResultTimeoutTask = Task { [weak self] in
+                    do {
+                        try await realtimeClock.sleep(seconds: max(0, timeoutSeconds))
+                    } catch {
+                        return
+                    }
+                    await self?.handleFinalResultTimeout()
+                }
             }
-            elapsed += step
+        } onCancel: {
+            Task { await self.cancelFinalResultWait() }
         }
+    }
 
+    private func handleFinalResultTimeout() {
+        guard finalResultContinuation != nil else { return }
         let timeoutError = RemoteASRStreamingError.finalTimeout
         terminalError = timeoutError
         state = .failed
         emit(event: .timeout(kind: "final"))
         finishEventsIfNeeded()
         cleanupTransport(code: .goingAway)
-        throw timeoutError
+        resumeFinalResultWaiter(with: .failure(timeoutError))
+    }
+
+    private func cancelFinalResultWait() {
+        finalResultTimeoutTask?.cancel()
+        finalResultTimeoutTask = nil
+        resumeFinalResultWaiter(with: .failure(RemoteASRStreamingError.cancelled))
+    }
+
+    private func resumeFinalResultWaiter(with result: Result<String, Error>) {
+        finalResultTimeoutTask?.cancel()
+        finalResultTimeoutTask = nil
+        guard let continuation = finalResultContinuation else { return }
+        finalResultContinuation = nil
+        continuation.resume(with: result)
     }
 
     func close() async {
@@ -277,6 +319,7 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
 
         receiveTask?.cancel()
         receiveTask = nil
+        resumeFinalResultWaiter(with: .failure(RemoteASRStreamingError.cancelled))
         cleanupTransport(code: .normalClosure)
         finishEventsIfNeeded()
     }
@@ -284,6 +327,7 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
     private func resetSessionStateForConnect() {
         receiveTask?.cancel()
         receiveTask = nil
+        resumeFinalResultWaiter(with: .failure(RemoteASRStreamingError.cancelled))
         cleanupTransport(code: .normalClosure)
 
         nextSequence = 1
@@ -299,13 +343,31 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
         transport = nil
     }
 
-    private func waitForConnectionAck(timeoutSeconds: Double) async throws {
-        guard let transport else {
-            throw RemoteASRStreamingError.connectFailed("Realtime transport unavailable.")
-        }
-
+    private func sendStartAndWaitForAck(
+        transport: WebSocketTransport,
+        startFrame: Data,
+        timeoutSeconds: Double
+    ) async throws {
         do {
-            let message = try await receiveOneMessage(transport: transport, timeoutSeconds: timeoutSeconds)
+            let realtimeClock = clock
+            let message = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
+                group.addTask {
+                    try await transport.sendBinary(startFrame)
+                    return try await transport.receive()
+                }
+                group.addTask {
+                    try await realtimeClock.sleep(seconds: timeoutSeconds)
+                    transport.cancel(code: .goingAway, reason: nil)
+                    throw RemoteASRStreamingError.connectFailed("timeout")
+                }
+
+                guard let first = try await group.next() else {
+                    throw RemoteASRStreamingError.connectFailed("timeout")
+                }
+                group.cancelAll()
+                return first
+            }
+
             switch message {
             case .data(let data):
                 let event = try VolcengineRealtimeProtocol.parseServerMessage(data)
@@ -350,28 +412,6 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
             throw error
         } catch {
             throw RealtimeASRStreamingErrorMapper.mapConnectError(error)
-        }
-    }
-
-    private func receiveOneMessage(
-        transport: WebSocketTransport,
-        timeoutSeconds: Double
-    ) async throws -> URLSessionWebSocketTask.Message {
-        let realtimeClock = clock
-        return try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
-            group.addTask {
-                try await transport.receive()
-            }
-            group.addTask {
-                try await realtimeClock.sleep(seconds: timeoutSeconds)
-                throw RemoteASRStreamingError.connectFailed("timeout")
-            }
-
-            guard let first = try await group.next() else {
-                throw RemoteASRStreamingError.connectFailed("timeout")
-            }
-            group.cancelAll()
-            return first
         }
     }
 
@@ -438,6 +478,7 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
             finalText = resolved
             state = .finished
             emit(event: .final(text: resolved))
+            resumeFinalResultWaiter(with: .success(resolved))
             finishEventsIfNeeded()
             cleanupTransport(code: .normalClosure)
         case .completed:
@@ -445,6 +486,7 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
             finalText = resolved
             state = .finished
             emit(event: .final(text: resolved))
+            resumeFinalResultWaiter(with: .success(resolved))
             finishEventsIfNeeded()
             cleanupTransport(code: .normalClosure)
         case .failed(let code, let message):
@@ -479,6 +521,7 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
             emit(event: .protocolError(message: error.localizedDescription))
         }
 
+        resumeFinalResultWaiter(with: .failure(error))
         finishEventsIfNeeded()
         cleanupTransport(code: .goingAway)
     }

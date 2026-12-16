@@ -363,6 +363,59 @@ struct PostInjectionLearningTests {
         #expect(await coordinator.isTracking == true)
     }
 
+    @Test
+    func unchangedPollsSkipRedundantSuggestionExtraction() async throws {
+        final class CountingExtractor: DictionarySuggestionExtracting, @unchecked Sendable {
+            private let inner = DictionarySuggestionExtractor()
+            private(set) var callCount = 0
+
+            func extractSuggestion(
+                injectedText: String,
+                editedText: String,
+                sourceApplication: String?,
+                capturedAt: Date
+            ) -> DictionarySuggestion? {
+                callCount += 1
+                return inner.extractSuggestion(
+                    injectedText: injectedText,
+                    editedText: editedText,
+                    sourceApplication: sourceApplication,
+                    capturedAt: capturedAt
+                )
+            }
+        }
+
+        let countingExtractor = CountingExtractor()
+        let coordinator = PostInjectionLearningCoordinator(
+            configuration: .init(watchWindow: 15, stabilizationInterval: 1.2),
+            extractor: countingExtractor
+        )
+        let baseTime = Date(timeIntervalSince1970: 1_700_003_100)
+
+        await coordinator.startTracking(
+            .init(
+                insertedText: "Use postgre locally",
+                targetIdentifier: "target-cache",
+                sourceApplication: "com.example.editor",
+                startedAt: baseTime
+            )
+        )
+
+        let unchangedInitial = snapshot(target: "target-cache", text: "Use postgre locally")
+        #expect(await coordinator.processSnapshot(unchangedInitial, now: baseTime.addingTimeInterval(0.2)) == nil)
+        #expect(await coordinator.processSnapshot(unchangedInitial, now: baseTime.addingTimeInterval(0.8)) == nil)
+        #expect(countingExtractor.callCount == 0)
+
+        let edited = snapshot(target: "target-cache", text: "Use PostgreSQL locally")
+        #expect(await coordinator.processSnapshot(edited, now: baseTime.addingTimeInterval(1.0)) == nil)
+        #expect(await coordinator.processSnapshot(edited, now: baseTime.addingTimeInterval(1.6)) == nil)
+        let emitted = try #require(
+            await coordinator.processSnapshot(edited, now: baseTime.addingTimeInterval(2.3))
+        )
+        #expect(emitted.proposedCanonical == "PostgreSQL")
+        #expect(countingExtractor.callCount == 1)
+    }
+
     private func snapshot(target: String, text: String) -> EditableTextTargetSnapshot {
         .init(
             inspection: .editable,

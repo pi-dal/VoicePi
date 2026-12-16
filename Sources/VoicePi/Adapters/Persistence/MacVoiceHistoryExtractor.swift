@@ -1,4 +1,5 @@
 import Foundation
+import os
 import OSLog
 import VoicePiCore
 
@@ -11,6 +12,7 @@ import VoicePiCore
 /// Both platforms now share the same extraction logic via `VoicePhraseExtractor`
 /// and the same `SharedLexiconStore` / `LexiconDocument` schema.
 enum MacVoiceHistoryExtractor {
+    private static let lastFingerprintByStore = OSAllocatedUnfairLock<[ObjectIdentifier: UInt64]>(initialState: [:])
 
     /// Run extraction: read macOS history, extract phrases, write to shared lexicon.
     /// Call from a background queue — this is a synchronous operation.
@@ -27,32 +29,59 @@ enum MacVoiceHistoryExtractor {
             return
         }
 
-        let entries = document.entries
+        let tuples = document.entries.map { (text: $0.text, date: $0.createdAt) }
+        runExtraction(entries: tuples, sharedLexiconStore: sharedLexiconStore)
+    }
+
+    /// Run extraction from an in-memory snapshot of history entries without re-reading disk.
+    static func runExtraction(
+        entries: [(text: String, date: Date)],
+        sharedLexiconStore: SharedLexiconStore
+    ) {
+        let storeKey = ObjectIdentifier(sharedLexiconStore)
+        let fingerprint = entriesFingerprint(entries)
+        let alreadyProcessed = lastFingerprintByStore.withLock { $0[storeKey] == fingerprint }
+        if alreadyProcessed {
+            return
+        }
+
         guard !entries.isEmpty else {
+            sharedLexiconStore.replaceSource(.voiceHistory, with: [])
+            lastFingerprintByStore.withLock { $0[storeKey] = fingerprint }
             os_log(.debug, "[MacVoiceHistoryExtractor] No history entries to process")
             return
         }
 
-        // Convert entries to the (text, date) tuple format
-        let tuples = entries.map { (text: $0.text, date: $0.createdAt) }
-
         // Use shared extraction logic from VoicePiCore
         let lexiconEntries = VoicePhraseExtractor.buildLexiconEntries(
-            fromHistoryEntries: tuples,
+            fromHistoryEntries: entries,
             minFrequency: VoicePhraseExtractor.minFrequency,
             source: .voiceHistory
         )
 
-        guard !lexiconEntries.isEmpty else {
-            os_log(.debug, "[MacVoiceHistoryExtractor] No phrases met frequency threshold")
-            return
-        }
-
-        // Write to shared lexicon
+        // Write to shared lexicon (also clears stale voiceHistory entries when empty)
         sharedLexiconStore.replaceSource(.voiceHistory, with: lexiconEntries)
+        lastFingerprintByStore.withLock { $0[storeKey] = fingerprint }
 
         os_log(.debug, "[MacVoiceHistoryExtractor] extracted %d phrases from %d history records",
                lexiconEntries.count, entries.count)
+    }
+
+    static func entriesFingerprint(_ entries: [(text: String, date: Date)]) -> UInt64 {
+        var h: UInt64 = 0xcbf29ce484222325
+        func mix(_ value: UInt64) {
+            h ^= value
+            h &*= 0x100000001b3
+        }
+        mix(UInt64(bitPattern: Int64(entries.count)))
+        for (text, date) in entries {
+            mix(UInt64(bitPattern: Int64(text.utf8.count)))
+            mix(date.timeIntervalSinceReferenceDate.bitPattern)
+            for byte in text.utf8 {
+                mix(UInt64(byte))
+            }
+        }
+        return h
     }
 
     /// Get or create the Application Support directory for the shared lexicon.

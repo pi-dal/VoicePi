@@ -13,15 +13,90 @@ struct ExternalProcessorManagerState: Equatable {
     }
 }
 
+struct ExternalProcessorACPImportResult: Equatable {
+    let state: ExternalProcessorManagerState
+    let addedEntries: [ExternalProcessorEntry]
+}
+
 enum ExternalProcessorManagerActions {
     static func addEntry(to state: ExternalProcessorManagerState) -> ExternalProcessorManagerState {
-        let newEntry = ExternalProcessorEntry(
-            name: "Alma CLI",
-            kind: .almaCLI,
-            executablePath: "alma",
-            additionalArguments: [],
-            isEnabled: true
+        addEntry(kind: .almaCLI, to: state)
+    }
+
+    static func addACPPreset(
+        _ preset: ACPAgentPreset,
+        to state: ExternalProcessorManagerState
+    ) -> ExternalProcessorManagerState {
+        let newEntry = preset.makeEntry()
+        var next = state
+        next.entries.append(newEntry)
+        next.selectedEntryID = newEntry.id
+        return next
+    }
+
+    static func importDetectedACPAgents(
+        _ detectedAgents: [DetectedACPAgent],
+        into state: ExternalProcessorManagerState
+    ) -> ExternalProcessorACPImportResult {
+        var existingSignatures = Set(state.entries.compactMap(acpCommandSignature(for:)))
+        var next = state
+        var addedEntries: [ExternalProcessorEntry] = []
+
+        for detected in detectedAgents {
+            let candidate = detected.preset.makeEntry()
+            guard let signature = acpCommandSignature(for: candidate),
+                  existingSignatures.insert(signature).inserted else {
+                continue
+            }
+            next.entries.append(candidate)
+            addedEntries.append(candidate)
+        }
+
+        if next.selectedEntryID == nil, let firstAdded = addedEntries.first {
+            next.selectedEntryID = firstAdded.id
+        }
+
+        return ExternalProcessorACPImportResult(
+            state: next,
+            addedEntries: addedEntries
         )
+    }
+
+    private static func acpCommandSignature(for entry: ExternalProcessorEntry) -> String? {
+        guard entry.kind == .acp else { return nil }
+        let trimmedExecutable = entry.executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedExecutable.isEmpty else { return nil }
+        let executableName = (trimmedExecutable as NSString).lastPathComponent.lowercased()
+        let arguments = entry.additionalArguments
+            .map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return ([executableName] + arguments).joined(separator: "\u{0}")
+    }
+
+    static func addEntry(
+        kind: ExternalProcessorKind,
+        to state: ExternalProcessorManagerState
+    ) -> ExternalProcessorManagerState {
+        let newEntry: ExternalProcessorEntry
+        switch kind {
+        case .almaCLI:
+            newEntry = ExternalProcessorEntry(
+                name: "Alma CLI",
+                kind: .almaCLI,
+                executablePath: "alma",
+                additionalArguments: [],
+                isEnabled: true
+            )
+        case .acp:
+            newEntry = ExternalProcessorEntry(
+                name: "ACP Agent",
+                kind: .acp,
+                executablePath: "opencode",
+                additionalArguments: [ExternalProcessorArgument(value: "acp")],
+                isEnabled: true,
+                acpPermissionPolicy: .denyAll
+            )
+        }
 
         var next = state
         next.entries.append(newEntry)
@@ -113,6 +188,23 @@ enum ExternalProcessorManagerPresentation {
 
     static func showsActiveProcessorPicker(for state: ExternalProcessorManagerState) -> Bool {
         state.entries.isEmpty == false
+    }
+
+    static func acpImportFeedback(
+        addedEntries: [ExternalProcessorEntry],
+        detectedCount: Int
+    ) -> String {
+        if detectedCount == 0 {
+            return "No installed ACP agents found in PATH."
+        }
+        if addedEntries.isEmpty {
+            return "All detected ACP agents are already configured."
+        }
+        if addedEntries.count == 1 {
+            return "Added ACP agent: \(displayTitle(for: addedEntries[0]))."
+        }
+        let names = addedEntries.map(displayTitle(for:)).joined(separator: ", ")
+        return "Added \(addedEntries.count) ACP agents: \(names)."
     }
 }
 

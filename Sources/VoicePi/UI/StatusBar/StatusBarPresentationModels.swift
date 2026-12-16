@@ -62,7 +62,9 @@ struct StatusMenuPresentation: Equatable {
         transientStatus: String?,
         isRecording: Bool
     ) -> StatusMenuPresentation {
-        let languagePresentation = LanguageMenuPresentation.make(model: model)
+        let effectiveOutputLanguage = model.postProcessingMode != .disabled
+            ? model.targetLanguage
+            : model.selectedLanguage
 
         let statusText: String
         if let transientStatus, !transientStatus.isEmpty {
@@ -77,16 +79,28 @@ struct StatusMenuPresentation: Equatable {
 
         return StatusMenuPresentation(
             statusLine: statusText,
-            languageLine: "Language: \(model.selectedLanguage.menuTitle) → \(languagePresentation.effectiveOutputLanguage.menuTitle)",
+            languageLine: "Language: \(model.selectedLanguage.menuTitle) → \(effectiveOutputLanguage.menuTitle)",
             permissionsLine: "Permissions: Mic \(symbol(for: model.microphoneAuthorization)) / Speech \(symbol(for: model.speechAuthorization)) / AX \(symbol(for: model.accessibilityAuthorization)) / IM \(symbol(for: model.inputMonitoringAuthorization))"
         )
     }
 
     private static func compactStatusLine(_ status: String) -> String {
-        let normalized = status
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var normalized = ""
+        normalized.reserveCapacity(min(status.utf8.count, 64))
+        var sawWhitespace = false
+        for scalar in status.unicodeScalars {
+            if scalar.properties.isWhitespace {
+                if !normalized.isEmpty {
+                    sawWhitespace = true
+                }
+            } else {
+                if sawWhitespace {
+                    normalized.append(" ")
+                    sawWhitespace = false
+                }
+                normalized.unicodeScalars.append(scalar)
+            }
+        }
 
         switch normalized {
         case AppController.shortcutMonitoringFailureMessage:

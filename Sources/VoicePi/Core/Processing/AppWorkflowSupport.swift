@@ -126,7 +126,8 @@ enum AppWorkflowSupport {
                 baseURL: configuration.baseURL,
                 apiKey: configuration.apiKey,
                 model: configuration.model,
-                refinementPrompt: resolvedRefinementPrompt ?? ""
+                refinementPrompt: resolvedRefinementPrompt ?? "",
+                enableThinking: configuration.enableThinking
             )
 
             await MainActor.run {
@@ -164,7 +165,8 @@ enum AppWorkflowSupport {
                 baseURL: configuration.baseURL,
                 apiKey: configuration.apiKey,
                 model: configuration.model,
-                refinementPrompt: ""
+                refinementPrompt: "",
+                enableThinking: configuration.enableThinking
             )
 
             await MainActor.run {

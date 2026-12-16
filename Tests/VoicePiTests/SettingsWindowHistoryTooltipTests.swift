@@ -88,6 +88,32 @@ struct SettingsWindowHistoryTooltipTests {
         #expect(entries.count == 7 * 24)
         #expect(entries.first?.text == "Mon 00:00-01:00\nWords: 0")
     }
+
+    @Test
+    func heatmapAndLineChartResolveDynamicTooltipsForHoveredPoint() {
+        let heatmap = HistoryUsageHeatmapView(frame: NSRect(x: 0, y: 0, width: 320, height: 170))
+        heatmap.metricTitle = "Words"
+        var values = Array(repeating: Array(repeating: 0.0, count: 24), count: 7)
+        values[0][0] = 12
+        heatmap.values = values
+        heatmap.layoutSubtreeIfNeeded()
+
+        let entries = heatmap.tooltipEntries(in: heatmap.gridRectForBounds())
+        let firstCellCenter = NSPoint(x: entries[0].rect.midX, y: entries[0].rect.midY)
+        let heatmapTooltip = heatmap.view(heatmap, stringForToolTip: 0, point: firstCellCenter, userData: nil)
+        #expect(heatmapTooltip == "Mon 00:00-01:00\nWords: 12")
+
+        let lineChart = HistoryUsageLineChartView(frame: NSRect(x: 0, y: 0, width: 320, height: 150))
+        lineChart.metricTitle = "Sessions"
+        lineChart.granularity = .day
+        let d1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let d2 = Date(timeIntervalSince1970: 1_700_086_400)
+        lineChart.points = [.init(date: d1, value: 3), .init(date: d2, value: 7)]
+        lineChart.layoutSubtreeIfNeeded()
+
+        let rightTooltip = lineChart.view(lineChart, stringForToolTip: 0, point: NSPoint(x: 300, y: 75), userData: nil)
+        #expect(rightTooltip.contains("Sessions: 7"))
+    }
 }
 
 @MainActor

@@ -28,10 +28,13 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
     private var latestPartialText = ""
     private var pendingSentenceText = ""
     private var sentenceEndResultsByTime: [Int: String] = [:]
+    private var cachedFinalizedTranscript = ""
     private var finalText: String?
     private var terminalError: RemoteASRStreamingError?
     private var finishSent = false
     private var eventsFinished = false
+    private var finalResultContinuation: CheckedContinuation<String, Error>?
+    private var finalResultTimeoutTask: Task<Void, Never>?
 
     init(
         transportFactory: @escaping TransportFactory = { request in
@@ -108,8 +111,11 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
                 taskID: taskID,
                 model: configuration.trimmedModel
             )
-            try await transport.sendText(startMessage)
-            try await waitForTaskStartedAck(timeoutSeconds: connectTimeoutSeconds)
+            try await sendStartAndWaitForTaskStartedAck(
+                transport: transport,
+                startMessage: startMessage,
+                timeoutSeconds: connectTimeoutSeconds
+            )
         } catch {
             let mapped = RealtimeASRStreamingErrorMapper.mapConnectError(error)
             state = mapped == .cancelled ? .cancelled : .failed
@@ -214,48 +220,76 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
             throw terminalError
         }
 
-        var elapsed: Double = 0
-        while elapsed < timeoutSeconds {
-            if let finalText, !finalText.isEmpty {
-                return finalText
-            }
+        let realtimeClock = clock
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: RemoteASRStreamingError.cancelled)
+                    return
+                }
+                if let finalText, !finalText.isEmpty {
+                    continuation.resume(returning: finalText)
+                    return
+                }
+                if let terminalError {
+                    continuation.resume(throwing: terminalError)
+                    return
+                }
+                if let existing = finalResultContinuation {
+                    finalResultContinuation = nil
+                    existing.resume(throwing: RemoteASRStreamingError.cancelled)
+                }
 
-            if let terminalError {
-                throw terminalError
+                finalResultContinuation = continuation
+                finalResultTimeoutTask?.cancel()
+                finalResultTimeoutTask = Task { [weak self] in
+                    do {
+                        try await realtimeClock.sleep(seconds: max(0, timeoutSeconds))
+                    } catch {
+                        return
+                    }
+                    await self?.handleFinalResultTimeout()
+                }
             }
-
-            let remaining = timeoutSeconds - elapsed
-            let step = min(0.02, max(remaining, 0))
-            if step == 0 { break }
-
-            do {
-                try await clock.sleep(seconds: step)
-            } catch {
-                throw RemoteASRStreamingError.finalTimeout
-            }
-            elapsed += step
+        } onCancel: {
+            Task { await self.cancelFinalResultWait() }
         }
+    }
 
+    private func handleFinalResultTimeout() {
+        guard finalResultContinuation != nil else { return }
         let timeoutError = RemoteASRStreamingError.finalTimeout
         terminalError = timeoutError
         state = .failed
         emit(event: .timeout(kind: "final"))
         finishEventsIfNeeded()
         cleanupTransport(code: .goingAway)
-        throw timeoutError
+        resumeFinalResultWaiter(with: .failure(timeoutError))
+    }
+
+    private func cancelFinalResultWait() {
+        finalResultTimeoutTask?.cancel()
+        finalResultTimeoutTask = nil
+        resumeFinalResultWaiter(with: .failure(RemoteASRStreamingError.cancelled))
+    }
+
+    private func resumeFinalResultWaiter(with result: Result<String, Error>) {
+        finalResultTimeoutTask?.cancel()
+        finalResultTimeoutTask = nil
+        guard let continuation = finalResultContinuation else { return }
+        finalResultContinuation = nil
+        continuation.resume(with: result)
     }
 
     func close() async {
-        if state == .connecting {
-            state = .cancelled
-            terminalError = .cancelled
-        } else if state == .connected || state == .finishing {
+        if state == .connecting || state == .connected || state == .finishing {
             state = .cancelled
             terminalError = .cancelled
         }
 
         receiveTask?.cancel()
         receiveTask = nil
+        resumeFinalResultWaiter(with: .failure(RemoteASRStreamingError.cancelled))
         cleanupTransport(code: .normalClosure)
         finishEventsIfNeeded()
     }
@@ -263,6 +297,7 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
     private func resetSessionStateForConnect() {
         receiveTask?.cancel()
         receiveTask = nil
+        resumeFinalResultWaiter(with: .failure(RemoteASRStreamingError.cancelled))
         cleanupTransport(code: .normalClosure)
 
         taskID = UUID().uuidString.replacingOccurrences(of: "-", with: "")
@@ -270,6 +305,7 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
         latestPartialText = ""
         pendingSentenceText = ""
         sentenceEndResultsByTime.removeAll(keepingCapacity: false)
+        cachedFinalizedTranscript = ""
         finalText = nil
         terminalError = nil
         finishSent = false
@@ -280,13 +316,31 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
         transport = nil
     }
 
-    private func waitForTaskStartedAck(timeoutSeconds: Double) async throws {
-        guard let transport else {
-            throw RemoteASRStreamingError.connectFailed("Realtime transport unavailable.")
-        }
-
+    private func sendStartAndWaitForTaskStartedAck(
+        transport: WebSocketTransport,
+        startMessage: String,
+        timeoutSeconds: Double
+    ) async throws {
         do {
-            let message = try await receiveOneMessage(transport: transport, timeoutSeconds: timeoutSeconds)
+            let realtimeClock = clock
+            let message = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
+                group.addTask {
+                    try await transport.sendText(startMessage)
+                    return try await transport.receive()
+                }
+                group.addTask {
+                    try await realtimeClock.sleep(seconds: timeoutSeconds)
+                    transport.cancel(code: .goingAway, reason: nil)
+                    throw RemoteASRStreamingError.connectFailed("timeout")
+                }
+
+                guard let first = try await group.next() else {
+                    throw RemoteASRStreamingError.connectFailed("timeout")
+                }
+                group.cancelAll()
+                return first
+            }
+
             guard case .string(let text) = message else {
                 throw RemoteASRStreamingError.protocolError("Expected task-started ack before streaming.")
             }
@@ -304,28 +358,6 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
             throw error
         } catch {
             throw RealtimeASRStreamingErrorMapper.mapConnectError(error)
-        }
-    }
-
-    private func receiveOneMessage(
-        transport: WebSocketTransport,
-        timeoutSeconds: Double
-    ) async throws -> URLSessionWebSocketTask.Message {
-        let realtimeClock = clock
-        return try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
-            group.addTask {
-                try await transport.receive()
-            }
-            group.addTask {
-                try await realtimeClock.sleep(seconds: timeoutSeconds)
-                throw RemoteASRStreamingError.connectFailed("timeout")
-            }
-
-            guard let first = try await group.next() else {
-                throw RemoteASRStreamingError.connectFailed("timeout")
-            }
-            group.cancelAll()
-            return first
         }
     }
 
@@ -375,6 +407,7 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
                 finalText = resolved
                 state = .finished
                 emit(event: .final(text: resolved))
+                resumeFinalResultWaiter(with: .success(resolved))
                 finishEventsIfNeeded()
                 cleanupTransport(code: .normalClosure)
             case .taskFailed(_, let code, let message):
@@ -391,7 +424,11 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
         if let endTime {
             sentenceEndResultsByTime[endTime] = latestChunk
             pendingSentenceText = ""
-            return finalizedTranscript()
+            let orderedFinalSegments = sentenceEndResultsByTime.keys
+                .sorted()
+                .compactMap { sentenceEndResultsByTime[$0] }
+            cachedFinalizedTranscript = RealtimeTranscriptComposer.joinWithSpace(orderedFinalSegments)
+            return cachedFinalizedTranscript
         }
 
         pendingSentenceText = RealtimeTranscriptComposer.merge(
@@ -399,7 +436,7 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
             incoming: latestChunk
         )
 
-        let finalized = finalizedTranscript()
+        let finalized = cachedFinalizedTranscript
         guard !finalized.isEmpty else {
             return pendingSentenceText
         }
@@ -411,10 +448,7 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
     }
 
     private func finalizedTranscript() -> String {
-        let orderedFinalSegments = sentenceEndResultsByTime.keys
-            .sorted()
-            .compactMap { sentenceEndResultsByTime[$0] }
-        return RealtimeTranscriptComposer.joinWithSpace(orderedFinalSegments)
+        cachedFinalizedTranscript
     }
 
     private func resolveFinalText() throws -> String {
@@ -450,6 +484,7 @@ actor AliyunRealtimeASRStreamingClient: RemoteASRStreamingClient {
             emit(event: .protocolError(message: error.localizedDescription))
         }
 
+        resumeFinalResultWaiter(with: .failure(error))
         finishEventsIfNeeded()
         cleanupTransport(code: .goingAway)
     }

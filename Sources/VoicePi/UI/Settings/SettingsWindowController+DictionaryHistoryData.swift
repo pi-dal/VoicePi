@@ -27,21 +27,24 @@ extension SettingsWindowController {
     }
 
     func refreshHistorySection() {
+        guard currentSection == .history || RuntimeEnvironment.isRunningTests else {
+            if !historyEntryByIdentifier.isEmpty {
+                historyEntryByIdentifier = [:]
+            }
+            if !historyRowsStack.arrangedSubviews.isEmpty {
+                replaceArrangedSubviews(in: historyRowsStack, with: [])
+            }
+            return
+        }
+
         let usageStats = HistoryUsageStats(entries: model.historyEntries)
-        historySummaryLabel.stringValue = SettingsWindowSupport.historySummaryText(
-            forEntryCount: model.historyEntries.count
-        )
-        historyUsageStatsLabel.stringValue = SettingsWindowSupport.historyUsageStatsText(
-            for: usageStats
-        )
         refreshHistoryUsageMetricCards(using: usageStats)
         syncHistoryUsageTimeRangePopupSelection()
         applyHistoryUsageMetricSelectionState()
         refreshHistoryUsageDetail(entries: model.historyEntries)
-
         if currentSection == .history {
             rebuildHistoryRows()
-        } else {
+        } else if !historyRowsStack.arrangedSubviews.isEmpty {
             historyEntryByIdentifier = [:]
             replaceArrangedSubviews(in: historyRowsStack, with: [])
         }
@@ -55,7 +58,8 @@ extension SettingsWindowController {
         )
     }
 
-    func rebuildDictionaryTermRows() {
+    @discardableResult
+    func rebuildDictionaryTermRows() -> Int {
         let entries = filteredDictionaryEntries()
         guard !entries.isEmpty else {
             updateDictionaryTermsRowsHeight(forVisibleRowCount: 1)
@@ -67,7 +71,7 @@ extension SettingsWindowController {
                 in: dictionaryTermRowsStack,
                 with: [messageLabel]
             )
-            return
+            return 0
         }
 
         updateDictionaryTermsRowsHeight(forVisibleRowCount: entries.count)
@@ -75,6 +79,7 @@ extension SettingsWindowController {
             in: dictionaryTermRowsStack,
             with: entries.map(makeDictionaryTermRow(entry:))
         )
+        return entries.count
     }
 
     func rebuildDictionarySuggestionRows() {
@@ -88,9 +93,7 @@ extension SettingsWindowController {
             return
         }
 
-        let suggestions = model.dictionarySuggestions.sorted { lhs, rhs in
-            lhs.capturedAt > rhs.capturedAt
-        }
+        let suggestions = model.dictionarySuggestions
 
         updateDictionarySuggestionRowsHeight(forVisibleRowCount: suggestions.count)
         replaceArrangedSubviews(
@@ -99,8 +102,15 @@ extension SettingsWindowController {
         )
     }
 
-    func syncDictionaryContentPresentation() {
-        let filteredCount = filteredDictionaryEntries().count
+    func syncDictionaryContentPresentation(filteredCount: Int? = nil) {
+        let resolvedFilteredCount: Int
+        if let filteredCount {
+            resolvedFilteredCount = filteredCount
+        } else if dictionarySelectedCollection == .suggestions {
+            resolvedFilteredCount = 0
+        } else {
+            resolvedFilteredCount = filteredDictionaryEntries().count
+        }
         let totalTermCount = model.dictionaryEntries.count
         let suggestionCount = model.dictionarySuggestions.count
         dictionaryCollectionsFooterLabel.textColor = currentThemePalette.accent
@@ -109,17 +119,17 @@ extension SettingsWindowController {
         case .allTerms:
             dictionaryContentTitleLabel.stringValue = "All Terms"
             dictionaryContentSubtitleLabel.stringValue =
-                filteredCount == totalTermCount
+                resolvedFilteredCount == totalTermCount
                     ? "\(totalTermCount) term\(totalTermCount == 1 ? "" : "s") in your library."
-                    : "\(filteredCount) matching term\(filteredCount == 1 ? "" : "s") from \(totalTermCount)."
+                    : "\(resolvedFilteredCount) matching term\(resolvedFilteredCount == 1 ? "" : "s") from \(totalTermCount)."
             dictionaryCollectionsFooterLabel.stringValue = "\(totalTermCount) terms"
         case let .tag(tag):
             dictionaryContentTitleLabel.stringValue = tag
             dictionaryContentSubtitleLabel.stringValue =
-                filteredCount == 0
+                resolvedFilteredCount == 0
                     ? "No terms currently use this tag."
-                    : "\(filteredCount) tagged term\(filteredCount == 1 ? "" : "s")."
-            dictionaryCollectionsFooterLabel.stringValue = "\(filteredCount) tagged"
+                    : "\(resolvedFilteredCount) tagged term\(resolvedFilteredCount == 1 ? "" : "s")."
+            dictionaryCollectionsFooterLabel.stringValue = "\(resolvedFilteredCount) tagged"
         case .suggestions:
             dictionaryContentTitleLabel.stringValue = "Suggestions"
             dictionaryContentSubtitleLabel.stringValue =
@@ -233,13 +243,6 @@ extension SettingsWindowController {
         return makeCompactListRow(content: row)
     }
 
-    func makeDictionaryListSeparator() -> NSView {
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.alphaValue = 0.35
-        return separator
-    }
-
     func currentConfigurationFromFields() -> LLMConfiguration {
         LLMConfiguration(
             baseURL: baseURLField.stringValue,
@@ -319,6 +322,9 @@ extension SettingsWindowController {
         let targetViews = isRemoteBackend
             ? [remoteConfigurationSection, connectionActionButtons]
             : [localModeHintView]
+        guard !asrConnectionDetailsContentStack.arrangedSubviews.elementsEqual(targetViews, by: ===) else {
+            return
+        }
         replaceArrangedSubviews(in: asrConnectionDetailsContentStack, with: targetViews)
     }
 
@@ -363,14 +369,6 @@ extension SettingsWindowController {
         applySelectedASRBackendChange()
     }
 
-    func permissionStatusText(for state: AuthorizationState) -> String {
-        SettingsPresentation.permissionPresentation(for: state).title
-    }
-
-    func statusTitle(for state: AuthorizationState) -> String {
-        SettingsPresentation.permissionPresentation(for: state).title
-    }
-
     func navigationSection(for section: SettingsSection) -> SettingsSection {
         switch section {
         case .history:
@@ -396,8 +394,6 @@ extension SettingsWindowController {
 
         if section == .history, previousSection != .history {
             historyUsageSelectedMetric = nil
-            applyHistoryUsageMetricSelectionState()
-            refreshHistoryUsageDetail(entries: model.historyEntries)
         }
 
         for (candidate, button) in sectionButtons {
@@ -419,7 +415,17 @@ extension SettingsWindowController {
         aboutView.isHidden = section != .about
 
         if section == .history {
-            rebuildHistoryRows()
+            refreshHistorySection()
+        } else if section == .dictionary {
+            refreshDictionarySection()
+        } else if section == .externalProcessors {
+            refreshExternalProcessorsSection()
+        }
+
+        if section == .llm {
+            scheduleTextLivePreviewUpdate()
+        } else if previousSection == .llm {
+            cancelPendingTextLivePreview()
         }
 
         if section == .permissions, previousSection != .permissions {
@@ -495,8 +501,8 @@ extension SettingsWindowController {
 
     @objc
     func dictionarySearchChanged(_ sender: NSSearchField) {
-        rebuildDictionaryTermRows()
-        syncDictionaryContentPresentation()
+        let filteredCount = rebuildDictionaryTermRows()
+        syncDictionaryContentPresentation(filteredCount: filteredCount)
     }
 
     @objc

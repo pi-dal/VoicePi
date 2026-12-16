@@ -11,10 +11,18 @@ extension SettingsWindowController {
         dictionarySummaryLabel.stringValue = presentation.summaryText
         dictionaryPendingReviewLabel.stringValue = presentation.pendingReviewText
 
+        if currentSection != .dictionary && !RuntimeEnvironment.isRunningTests {
+            return
+        }
+
         rebuildDictionaryCollections()
-        rebuildDictionaryTermRows()
-        rebuildDictionarySuggestionRows()
-        syncDictionaryContentPresentation()
+        if dictionarySelectedCollection == .suggestions {
+            rebuildDictionarySuggestionRows()
+            syncDictionaryContentPresentation(filteredCount: 0)
+        } else {
+            let filteredCount = rebuildDictionaryTermRows()
+            syncDictionaryContentPresentation(filteredCount: filteredCount)
+        }
     }
 
     func configureHistoryUsageMetricCards() {

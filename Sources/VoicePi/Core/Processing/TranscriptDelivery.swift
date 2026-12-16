@@ -17,8 +17,7 @@ enum TranscriptDelivery {
         for text: String,
         targetInspection: EditableTextTargetInspection
     ) -> Route {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard hasNonWhitespace(text) else {
             return .emptyResult
         }
 
@@ -28,5 +27,27 @@ enum TranscriptDelivery {
         case .notEditable, .unavailable:
             return .fallbackPanel
         }
+    }
+
+    private static func hasNonWhitespace(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        var copy = text
+        let asciiCheck: Bool? = copy.withUTF8 { buf in
+            guard let base = buf.baseAddress else { return false }
+            let count = buf.count
+            var i = 0
+            while i < count {
+                let b = base[i]
+                if b >= 0x80 { return nil }
+                if !DictionaryScalarClassifier.isASCIIWhitespace(b) { return true }
+                i += 1
+            }
+            return false
+        }
+        if let asciiCheck { return asciiCheck }
+        for scalar in text.unicodeScalars where !DictionaryScalarClassifier.isWhitespaceOrNewline(scalar) {
+            return true
+        }
+        return false
     }
 }

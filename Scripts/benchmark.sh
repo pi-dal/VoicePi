@@ -33,7 +33,12 @@ SDK_PATH=$(xcrun --sdk macosx --show-sdk-path)
   "$ROOT_DIR/Sources/VoicePi/Core/Processing/RecordingLatencyHistory.swift" \
   "$ROOT_DIR/Sources/VoicePi/Core/Models/DictionaryModels.swift" \
   "$ROOT_DIR/Sources/VoicePi/Core/Processing/DictionarySuggestionExtractor.swift" \
+  "$ROOT_DIR/Sources/VoicePi/Core/Processing/DictionarySuggestionExtractor+ASCII.swift" \
+  "$ROOT_DIR/Sources/VoicePi/Core/Processing/DictionarySuggestionExtractor+ASCIIFallback.swift" \
+  "$ROOT_DIR/Sources/VoicePi/Core/Processing/DictionarySuggestionExtractor+ASCIIHelpers.swift" \
+  "$ROOT_DIR/Sources/VoicePi/Core/Processing/DictionarySuggestionExtractor+Unicode.swift" \
   "$ROOT_DIR/Sources/VoicePi/Core/Processing/DictionaryTextNormalizer.swift" \
+  "$ROOT_DIR/Sources/VoicePi/Core/Processing/DictionaryTextNormalizer+FastScan.swift" \
   "$ROOT_DIR/Sources/VoicePi/UI/Panels/FloatingPanelTranscriptPresentationState.swift" \
   "$ROOT_DIR/Sources/VoicePi/Core/Processing/PerformanceBenchmarkReport.swift" \
   "$ROOT_DIR/Scripts/benchmark_main.swift" \

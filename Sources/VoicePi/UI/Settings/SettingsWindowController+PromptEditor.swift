@@ -328,6 +328,7 @@ extension SettingsWindowController {
         reloadPromptPopupItems()
         selectPromptWorkspaceItem(in: activePromptPopup, for: promptWorkspaceDraft.activeSelection)
         updatePromptEditorState()
+        delegate?.settingsWindowControllerDidUpdatePromptWorkspace(self)
         closePromptEditorSheet()
     }
 
@@ -356,7 +357,7 @@ extension SettingsWindowController {
 
     @objc
     func captureFrontmostAppBinding() {
-        let destination = promptDestinationInspector.currentDestinationContext()
+        let destination = promptDestinationInspector.currentDestinationContext(includeWebsiteHost: false)
         applyCapturedPromptBinding(
             kind: .appBundleID,
             capturedRawValue: destination.appBundleID,

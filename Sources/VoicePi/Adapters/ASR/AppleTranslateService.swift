@@ -1,4 +1,5 @@
 import Foundation
+import os
 #if canImport(AppKit)
 import AppKit
 #endif
@@ -72,6 +73,8 @@ final class AppleTranslateService: TranscriptTranslating {
     }
 #endif
 
+    private static let installedLanguagePairsCache = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
     func translate(
         text: String,
         sourceLanguage: SupportedLanguage,
@@ -93,20 +96,30 @@ final class AppleTranslateService: TranscriptTranslating {
 
         let source = sourceLanguage.translationLocaleLanguage
         let target = targetLanguage.translationLocaleLanguage
-        let availability = LanguageAvailability()
-        let status = await availability.status(from: source, to: target)
+        let pairKey = "\(sourceLanguage.rawValue)->\(targetLanguage.rawValue)"
+        let knownInstalled = Self.installedLanguagePairsCache.withLock { $0.contains(pairKey) }
+        if !knownInstalled {
+            let availability = LanguageAvailability()
+            let status = await availability.status(from: source, to: target)
 
-        guard Self.canTranslateImmediately(for: status) else {
-            throw AppleTranslateServiceError.modelsNotInstalled
+            guard Self.canTranslateImmediately(for: status) else {
+                throw AppleTranslateServiceError.modelsNotInstalled
+            }
+            _ = Self.installedLanguagePairsCache.withLock { $0.insert(pairKey) }
         }
 
-        let translated = try await AppleTranslationBridge.shared.translate(
-            segments: Self.translationSegments(for: input),
-            source: source,
-            target: target
-        )
-        let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? text : trimmed
+        do {
+            let translated = try await AppleTranslationBridge.shared.translate(
+                segments: Self.translationSegments(for: input),
+                source: source,
+                target: target
+            )
+            let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? text : trimmed
+        } catch {
+            _ = Self.installedLanguagePairsCache.withLock { $0.remove(pairKey) }
+            throw error
+        }
 #else
         throw AppleTranslateServiceError.unsupported
 #endif
@@ -360,8 +373,13 @@ private final class AppleTranslationDriver: ObservableObject {
 
     @Published var configuration: TranslationSession.Configuration?
 
+    private var activePair: (source: Locale.Language, target: Locale.Language)?
+    private var requestStream: AsyncStream<Request>?
+    private var requestStreamContinuation: AsyncStream<Request>.Continuation?
+    private var activeSessionGeneration: UInt64 = 0
     private var pendingRequest: Request?
     private var continuation: CheckedContinuation<String, Error>?
+    private var timeoutTask: Task<Void, Never>?
 
     func translate(
         segments: [AppleTranslateService.TranslationSegment],
@@ -380,49 +398,126 @@ private final class AppleTranslationDriver: ObservableObject {
         )
         pendingRequest = request
 
-        return try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
 
-            if let configuration,
-               configuration.source == source,
-               configuration.target == target {
-                var updated = configuration
-                updated.invalidate()
-                self.configuration = updated
-            } else {
-                self.configuration = .init(source: source, target: target)
+                self.timeoutTask?.cancel()
+                self.timeoutTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(30))
+                    guard !Task.isCancelled else { return }
+                    self?.complete(
+                        requestID: request.id,
+                        result: .failure(CancellationError()),
+                        resetSession: true
+                    )
+                }
+
+                if let activePair,
+                   activePair.source == source,
+                   activePair.target == target,
+                   let streamContinuation = requestStreamContinuation {
+                    streamContinuation.yield(request)
+                } else {
+                    startPersistentSession(for: request)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.complete(requestID: request.id, result: .failure(CancellationError()), resetSession: true)
             }
         }
     }
 
-    func performTranslation(using session: TranslationSession) async {
-        guard let request = pendingRequest else {
+    private func startPersistentSession(for initialRequest: Request) {
+        requestStreamContinuation?.finish()
+        activeSessionGeneration &+= 1
+
+        var streamContinuation: AsyncStream<Request>.Continuation?
+        let stream = AsyncStream<Request> { cont in
+            streamContinuation = cont
+        }
+        requestStream = stream
+        requestStreamContinuation = streamContinuation
+        activePair = (initialRequest.source, initialRequest.target)
+        streamContinuation?.yield(initialRequest)
+
+        if let configuration,
+           configuration.source == initialRequest.source,
+           configuration.target == initialRequest.target {
+            var updated = configuration
+            updated.invalidate()
+            self.configuration = updated
+        } else {
+            self.configuration = .init(source: initialRequest.source, target: initialRequest.target)
+        }
+    }
+
+    func performTranslationLoop(using session: TranslationSession) async {
+        guard let stream = requestStream else {
             return
         }
+        let generation = activeSessionGeneration
 
-        do {
-            var translatedText = ""
-            for segment in request.segments {
-                let response = try await session.translate(segment.text)
-                translatedText += response.targetText
-                translatedText += segment.separatorAfter
+        for await request in stream {
+            guard !Task.isCancelled, generation == activeSessionGeneration else {
+                break
             }
-            complete(requestID: request.id, result: .success(translatedText))
-        } catch {
-            complete(requestID: request.id, result: .failure(error))
+            guard pendingRequest?.id == request.id else {
+                continue
+            }
+
+            do {
+                var translatedText = ""
+                if request.segments.count == 1 {
+                    let segment = request.segments[0]
+                    let response = try await session.translate(segment.text)
+                    translatedText = response.targetText + segment.separatorAfter
+                } else if request.segments.count > 1 {
+                    let batchRequests = request.segments.enumerated().map { index, segment in
+                        TranslationSession.Request(sourceText: segment.text, clientIdentifier: String(index))
+                    }
+                    let responses = try await session.translations(from: batchRequests)
+                    var translatedByIndex: [Int: String] = [:]
+                    translatedByIndex.reserveCapacity(responses.count)
+                    for response in responses {
+                        if let idString = response.clientIdentifier, let idx = Int(idString) {
+                            translatedByIndex[idx] = response.targetText
+                        }
+                    }
+                    for (index, segment) in request.segments.enumerated() {
+                        translatedText += translatedByIndex[index] ?? segment.text
+                        translatedText += segment.separatorAfter
+                    }
+                }
+                complete(requestID: request.id, result: .success(translatedText), resetSession: false)
+            } catch {
+                complete(requestID: request.id, result: .failure(error), resetSession: true)
+                break
+            }
         }
     }
 
     private func complete(
         requestID: UUID,
-        result: Result<String, Error>
+        result: Result<String, Error>,
+        resetSession: Bool
     ) {
         guard pendingRequest?.id == requestID else {
             return
         }
 
+        timeoutTask?.cancel()
+        timeoutTask = nil
         pendingRequest = nil
-        configuration = nil
+
+        if resetSession {
+            requestStreamContinuation?.finish()
+            requestStreamContinuation = nil
+            requestStream = nil
+            activePair = nil
+            configuration = nil
+        }
 
         let continuation = self.continuation
         self.continuation = nil
@@ -444,7 +539,7 @@ private struct AppleTranslationHostView: View {
         Color.clear
             .frame(width: 1, height: 1)
             .translationTask(driver.configuration) { session in
-                await driver.performTranslation(using: session)
+                await driver.performTranslationLoop(using: session)
             }
     }
 }

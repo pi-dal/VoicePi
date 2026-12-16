@@ -1,15 +1,34 @@
 import Foundation
 
 struct HomebrewInstallationDetector {
-    private static let brewExecutableCandidates = [
-        "/opt/homebrew/bin/brew",
-        "/usr/local/bin/brew"
+    private static let defaultCaskroomCandidatePaths = [
+        "/opt/homebrew/Caskroom/voicepi",
+        "/usr/local/Caskroom/voicepi"
     ]
 
     private let fileManager: FileManager
+    private let caskroomCandidatePaths: [String]
 
-    init(fileManager: FileManager = .default) {
+    init(
+        fileManager: FileManager = .default,
+        caskroomCandidatePaths: [String]? = nil
+    ) {
         self.fileManager = fileManager
+        if let caskroomCandidatePaths {
+            self.caskroomCandidatePaths = caskroomCandidatePaths
+        } else {
+            var paths = Self.defaultCaskroomCandidatePaths
+            if let customCaskroom = ProcessInfo.processInfo.environment["HOMEBREW_CASKROOM"],
+               !customCaskroom.isEmpty {
+                paths.insert(
+                    URL(fileURLWithPath: customCaskroom, isDirectory: true)
+                        .appendingPathComponent("voicepi", isDirectory: true)
+                        .path,
+                    at: 0
+                )
+            }
+            self.caskroomCandidatePaths = paths
+        }
     }
 
     func detectInstallationSource(bundleURL: URL = Bundle.main.bundleURL) async -> AppInstallationSource {
@@ -18,40 +37,15 @@ struct HomebrewInstallationDetector {
             return .homebrewManaged
         }
 
-        guard let brewExecutablePath = Self.brewExecutableCandidates.first(where: fileManager.isExecutableFile(atPath:)) else {
-            return .directDownload
-        }
-
-        guard let exitCode = await runHomebrewList(using: brewExecutablePath) else {
-            return .unknown
-        }
-
-        switch exitCode {
-        case 0:
-            return .homebrewManaged
-        case 1:
-            return .directDownload
-        default:
-            return .unknown
-        }
-    }
-
-    private func runHomebrewList(using brewExecutablePath: String) async -> Int32? {
-        await withCheckedContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: brewExecutablePath)
-            process.arguments = ["list", "--cask", "voicepi"]
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-            process.terminationHandler = { process in
-                continuation.resume(returning: process.terminationStatus)
-            }
-
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(returning: nil)
+        // Fast-path filesystem check avoids spawning Ruby `brew` (0.5-2.5s) at app launch.
+        for candidatePath in caskroomCandidatePaths {
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: candidatePath, isDirectory: &isDirectory),
+               isDirectory.boolValue {
+                return .homebrewManaged
             }
         }
+
+        return .directDownload
     }
 }

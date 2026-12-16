@@ -3,8 +3,9 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Combine
 import Foundation
+import os
 
-struct ExternalProcessorArgument: Identifiable, Codable, Equatable {
+struct ExternalProcessorArgument: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var value: String
 
@@ -17,13 +18,28 @@ struct ExternalProcessorArgument: Identifiable, Codable, Equatable {
     }
 }
 
-struct ExternalProcessorEntry: Identifiable, Codable, Equatable {
+struct ExternalProcessorEntry: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var name: String
     var kind: ExternalProcessorKind
     var executablePath: String
     var additionalArguments: [ExternalProcessorArgument]
     var isEnabled: Bool
+    var acpPermissionPolicy: ACPPermissionPolicy
+    var acpWorkingDirectory: String?
+    var acpModel: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case kind
+        case executablePath
+        case additionalArguments
+        case isEnabled
+        case acpPermissionPolicy
+        case acpWorkingDirectory
+        case acpModel
+    }
 
     init(
         id: UUID = UUID(),
@@ -31,7 +47,10 @@ struct ExternalProcessorEntry: Identifiable, Codable, Equatable {
         kind: ExternalProcessorKind,
         executablePath: String,
         additionalArguments: [ExternalProcessorArgument] = [],
-        isEnabled: Bool = true
+        isEnabled: Bool = true,
+        acpPermissionPolicy: ACPPermissionPolicy = .denyAll,
+        acpWorkingDirectory: String? = nil,
+        acpModel: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -39,7 +58,60 @@ struct ExternalProcessorEntry: Identifiable, Codable, Equatable {
         self.executablePath = executablePath
         self.additionalArguments = additionalArguments
         self.isEnabled = isEnabled
+        self.acpPermissionPolicy = acpPermissionPolicy
+        self.acpWorkingDirectory = acpWorkingDirectory
+        self.acpModel = Self.normalizedOptionalField(acpModel)
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.kind = try container.decode(ExternalProcessorKind.self, forKey: .kind)
+        self.executablePath = try container.decode(String.self, forKey: .executablePath)
+        self.additionalArguments = try container.decode([ExternalProcessorArgument].self, forKey: .additionalArguments)
+        self.isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        self.acpPermissionPolicy = try container.decodeIfPresent(
+            ACPPermissionPolicy.self,
+            forKey: .acpPermissionPolicy
+        ) ?? .denyAll
+        self.acpWorkingDirectory = Self.normalizedOptionalField(
+            try container.decodeIfPresent(String.self, forKey: .acpWorkingDirectory)
+        )
+        self.acpModel = Self.normalizedOptionalField(
+            try container.decodeIfPresent(String.self, forKey: .acpModel)
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(executablePath, forKey: .executablePath)
+        try container.encode(additionalArguments, forKey: .additionalArguments)
+        try container.encode(isEnabled, forKey: .isEnabled)
+        if kind == .acp || acpPermissionPolicy != .denyAll {
+            try container.encode(acpPermissionPolicy, forKey: .acpPermissionPolicy)
+        }
+        if let workingDirectory = Self.normalizedOptionalField(acpWorkingDirectory) {
+            try container.encode(workingDirectory, forKey: .acpWorkingDirectory)
+        }
+        if let model = Self.normalizedOptionalField(acpModel) {
+            try container.encode(model, forKey: .acpModel)
+        }
+    }
+
+    private static func normalizedOptionalField(_ rawValue: String?) -> String? {
+        guard let rawValue else { return nil }
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+enum ExternalProcessorProgressEvent: Equatable, Sendable {
+    case status(String)
+    case textDelta(accumulatedText: String)
 }
 
 enum ExternalProcessorValidationError: Error, Equatable, LocalizedError {
@@ -66,106 +138,136 @@ enum ExternalProcessorOutputValidationError: Error, Equatable, LocalizedError {
 
 enum ExternalProcessorOutputSanitizer {
     static func sanitize(_ text: String) -> String {
-        let strippedEscapes = stripEscapeSequences(from: text)
-        let normalizedLineEndings = strippedEscapes
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        guard !text.isEmpty else { return "" }
 
-        let cleanedScalars = normalizedLineEndings.unicodeScalars.filter { scalar in
-            scalar == "\n" || scalar == "\t" || (scalar.value >= 0x20 && scalar.value != 0x7F)
+        var mutable = text
+        let isCleanUTF8: Bool = mutable.withUTF8 { buf in
+            guard let base = buf.baseAddress else { return true }
+            let count = buf.count
+            var i = 0
+            while i < count {
+                let b = base[i]
+                if (b < 0x20 && b != 0x09 && b != 0x0A) || b == 0x7F {
+                    return false
+                }
+                i += 1
+            }
+            return true
+        }
+        if isCleanUTF8 {
+            return DictionaryNormalization.trimmed(text)
         }
 
-        return String(String.UnicodeScalarView(cleanedScalars))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var output = String()
+        output.reserveCapacity(text.utf8.count)
+        let scalars = text.unicodeScalars
+        var index = scalars.startIndex
+
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            if scalar.value == 0x1B {
+                let next = scalars.index(after: index)
+                guard next < scalars.endIndex else { break }
+                let marker = scalars[next]
+                if marker == "[" {
+                    index = advancePastCSIScalarSequence(in: scalars, startingAt: next)
+                    continue
+                }
+                if marker == "]" {
+                    index = advancePastOSCScalarSequence(in: scalars, startingAt: next)
+                    continue
+                }
+                index = next
+                continue
+            }
+
+            if scalar == "\r" {
+                let next = scalars.index(after: index)
+                if next < scalars.endIndex && scalars[next] == "\n" {
+                    index = scalars.index(after: next)
+                } else {
+                    index = next
+                }
+                output.unicodeScalars.append("\n")
+                continue
+            }
+
+            if scalar == "\n" || scalar == "\t" || (scalar.value >= 0x20 && scalar.value != 0x7F) {
+                output.unicodeScalars.append(scalar)
+            }
+            index = scalars.index(after: index)
+        }
+
+        return DictionaryNormalization.trimmed(output)
     }
 
     static func isSemanticallyUnchanged(
         _ output: String,
         comparedTo input: String
     ) -> Bool {
-        normalizedComparisonText(output) == normalizedComparisonText(input)
+        if output == input { return true }
+        return normalizedComparisonText(output) == normalizedComparisonText(input)
     }
 
     private static func normalizedComparisonText(_ text: String) -> String {
-        sanitize(text)
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .lowercased()
-    }
-
-    private static func stripEscapeSequences(from text: String) -> String {
-        var output = ""
-        var index = text.startIndex
-
-        while index < text.endIndex {
-            if text[index] == "\u{001B}" {
-                let next = text.index(after: index)
-                guard next < text.endIndex else { break }
-                let marker = text[next]
-                if marker == "[" {
-                    index = advancePastCSISequence(in: text, startingAt: next)
-                    continue
-                }
-                if marker == "]" {
-                    index = advancePastOSCSequence(in: text, startingAt: next)
-                    continue
-                }
-
-                index = text.index(after: index)
+        let cleaned = sanitize(text)
+        guard !cleaned.isEmpty else { return "" }
+        var result = String()
+        result.reserveCapacity(cleaned.utf8.count)
+        var pendingSpace = false
+        for scalar in cleaned.unicodeScalars {
+            if DictionaryScalarClassifier.isWhitespaceOrNewline(scalar) {
+                if !result.isEmpty { pendingSpace = true }
                 continue
             }
-
-            output.append(text[index])
-            index = text.index(after: index)
+            if pendingSpace {
+                result.append(" ")
+                pendingSpace = false
+            }
+            if scalar.value < 128 {
+                let lb = DictionaryScalarClassifier.asciiLowercased(UInt8(scalar.value))
+                result.unicodeScalars.append(Unicode.Scalar(lb))
+            } else {
+                result.append(String(scalar).lowercased())
+            }
         }
-
-        return output
+        return result
     }
 
-    private static func advancePastCSISequence(
-        in text: String,
-        startingAt markerIndex: String.Index
-    ) -> String.Index {
-        var index = text.index(after: markerIndex)
-        while index < text.endIndex {
-            guard let scalar = text[index].unicodeScalars.first else {
-                index = text.index(after: index)
-                continue
+    private static func advancePastCSIScalarSequence(
+        in scalars: String.UnicodeScalarView,
+        startingAt markerIndex: String.UnicodeScalarView.Index
+    ) -> String.UnicodeScalarView.Index {
+        var index = scalars.index(after: markerIndex)
+        while index < scalars.endIndex {
+            let value = scalars[index].value
+            if value >= 0x40 && value <= 0x7E {
+                return scalars.index(after: index)
             }
-
-            if (0x40...0x7E).contains(scalar.value) {
-                return text.index(after: index)
-            }
-
-            index = text.index(after: index)
+            index = scalars.index(after: index)
         }
-
-        return text.endIndex
+        return scalars.endIndex
     }
 
-    private static func advancePastOSCSequence(
-        in text: String,
-        startingAt markerIndex: String.Index
-    ) -> String.Index {
-        var index = text.index(after: markerIndex)
-        while index < text.endIndex {
-            let character = text[index]
-            if character == "\u{0007}" {
-                return text.index(after: index)
+    private static func advancePastOSCScalarSequence(
+        in scalars: String.UnicodeScalarView,
+        startingAt markerIndex: String.UnicodeScalarView.Index
+    ) -> String.UnicodeScalarView.Index {
+        var index = scalars.index(after: markerIndex)
+        while index < scalars.endIndex {
+            let value = scalars[index].value
+            if value == 0x07 {
+                return scalars.index(after: index)
             }
-
-            if character == "\u{001B}" {
-                let next = text.index(after: index)
-                if next < text.endIndex, text[next] == "\\" {
-                    return text.index(after: next)
+            if value == 0x1B {
+                let next = scalars.index(after: index)
+                if next < scalars.endIndex, scalars[next] == "\\" {
+                    return scalars.index(after: next)
                 }
             }
-
-            index = text.index(after: index)
+            index = scalars.index(after: index)
         }
-
-        return text.endIndex
+        return scalars.endIndex
     }
 }
 
@@ -183,7 +285,7 @@ struct ExternalProcessorOutputValidator {
     }
 }
 
-struct ExternalProcessorInvocation: Equatable {
+struct ExternalProcessorInvocation: Equatable, Sendable {
     var executablePath: String
     var arguments: [String]
     var timeout: Duration
@@ -227,7 +329,7 @@ enum ExternalProcessorRunnerError: Error, Equatable, LocalizedError {
     }
 }
 
-struct AlmaCLIInvocationBuilder {
+struct AlmaCLIInvocationBuilder: Sendable {
     private static let incompatibleArguments: Set<String> = [
         "--help",
         "--list-models",
@@ -254,10 +356,12 @@ struct AlmaCLIInvocationBuilder {
     }
 }
 
-final class ExternalProcessorRunner {
+final class ExternalProcessorRunner: Sendable {
     private let processFactory: @Sendable () -> any ExternalProcessorProcess
     private let inputPipeFactory: @Sendable () -> Pipe
     private let environment: [String: String]
+    private let cachedSearchPaths: [String]
+    private let executableCache = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
 
     init(
         processFactory: @escaping @Sendable () -> any ExternalProcessorProcess = { Process() },
@@ -267,6 +371,7 @@ final class ExternalProcessorRunner {
         self.processFactory = processFactory
         self.inputPipeFactory = inputPipeFactory
         self.environment = environment
+        self.cachedSearchPaths = Self.buildBareExecutableSearchPaths(environment: environment)
     }
 
     func run(
@@ -297,16 +402,43 @@ final class ExternalProcessorRunner {
         }
 
         let inputData = Data(stdin.utf8)
-        async let stdinWriteCompleted: Void = {
-            inputPipe.fileHandleForWriting.write(inputData)
-            try? inputPipe.fileHandleForWriting.close()
-        }()
-        async let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        async let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+        let ioQueue = DispatchQueue.global(qos: .userInitiated)
+        let writeHandle = inputPipe.fileHandleForWriting
+        let readOutHandle = outputPipe.fileHandleForReading
+        let readErrHandle = errorPipe.fileHandleForReading
+
+        async let stdinWriteCompleted: Void = withCheckedContinuation { continuation in
+            ioQueue.async {
+                if NSStringFromClass(type(of: writeHandle)) == "NSConcreteFileHandle" {
+                    try? writeHandle.write(contentsOf: inputData)
+                } else {
+                    writeHandle.write(inputData)
+                }
+                try? writeHandle.close()
+                continuation.resume()
+            }
+        }
+        async let outputData: Data = withCheckedContinuation { continuation in
+            ioQueue.async {
+                let data = (try? readOutHandle.readToEnd()) ?? Data()
+                try? readOutHandle.close()
+                continuation.resume(returning: data)
+            }
+        }
+        async let errorData: Data = withCheckedContinuation { continuation in
+            ioQueue.async {
+                let data = (try? readErrHandle.readToEnd()) ?? Data()
+                try? readErrHandle.close()
+                continuation.resume(returning: data)
+            }
+        }
 
         do {
             try await waitForProcess(process, timeout: invocation.timeout)
         } catch {
+            process.terminate()
+            try? readOutHandle.close()
+            try? readErrHandle.close()
             _ = await stdinWriteCompleted
             _ = await outputData
             _ = await errorData
@@ -341,12 +473,45 @@ final class ExternalProcessorRunner {
     }
 
     private func resolvedExecutableURL(for executablePath: String) -> URL? {
-        let expandedPath = (executablePath as NSString).expandingTildeInPath
+        let trimmed = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+
+        let expandedPath = (trimmed as NSString).expandingTildeInPath
         if expandedPath.contains("/") {
             return URL(fileURLWithPath: expandedPath)
         }
 
-        let searchPaths = bareExecutableSearchPaths()
+        if let cached = executableCache.withLock({ $0[expandedPath] }),
+           FileManager.default.isExecutableFile(atPath: cached.path) {
+            return cached
+        }
+
+        guard let resolved = Self.resolveExecutableURL(
+            for: expandedPath,
+            searchPaths: cachedSearchPaths
+        ) else {
+            return nil
+        }
+
+        executableCache.withLock { $0[expandedPath] = resolved }
+        return resolved
+    }
+
+    static func resolveExecutableURL(
+        for executablePath: String,
+        searchPaths: [String]
+    ) -> URL? {
+        let trimmed = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+
+        let expandedPath = (trimmed as NSString).expandingTildeInPath
+        if expandedPath.contains("/") {
+            return URL(fileURLWithPath: expandedPath)
+        }
 
         for directory in searchPaths where !directory.isEmpty {
             let candidatePath = (directory as NSString).appendingPathComponent(expandedPath)
@@ -358,54 +523,62 @@ final class ExternalProcessorRunner {
         return nil
     }
 
-    private func bareExecutableSearchPaths() -> [String] {
-        var paths = environment["PATH"]?
-            .split(separator: ":")
-            .map(String.init) ?? []
-
-        let fallbackHomeDirectory =
-            environment["HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? FileManager.default.homeDirectoryForCurrentUser.path
-        let homeDirectory = fallbackHomeDirectory.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.path : fallbackHomeDirectory
-
-        let fallbackPaths = [
-            (homeDirectory as NSString).appendingPathComponent(".local/bin"),
-            (homeDirectory as NSString).appendingPathComponent("bin"),
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "/opt/local/bin",
-            "/usr/bin",
-            "/bin"
-        ]
-
-        for path in fallbackPaths where !paths.contains(path) {
-            paths.append(path)
-        }
-
-        return paths
+    static func buildBareExecutableSearchPaths(environment: [String: String]) -> [String] {
+        ACPAgentCatalog.augmentedSearchPaths(environment: environment)
     }
 
     private func waitForProcess(
         _ process: any ExternalProcessorProcess,
         timeout: Duration
     ) async throws {
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                process.waitUntilExit()
-            }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                process.terminate()
-                throw ExternalProcessorRunnerError.timeout
-            }
+        try await withTaskCancellationHandler {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    if let foundationProcess = process as? Process {
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            let resumed = OSAllocatedUnfairLock<Bool>(initialState: false)
+                            let resumeOnce: @Sendable () -> Void = {
+                                let shouldResume = resumed.withLock { already -> Bool in
+                                    guard !already else { return false }
+                                    already = true
+                                    return true
+                                }
+                                if shouldResume {
+                                    continuation.resume()
+                                }
+                            }
+                            foundationProcess.terminationHandler = { _ in
+                                resumeOnce()
+                            }
+                            if !foundationProcess.isRunning {
+                                resumeOnce()
+                            }
+                        }
+                    } else {
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                process.waitUntilExit()
+                                continuation.resume()
+                            }
+                        }
+                    }
+                }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw ExternalProcessorRunnerError.timeout
+                }
 
-            do {
-                _ = try await group.next()
-                group.cancelAll()
-            } catch {
-                group.cancelAll()
-                throw error
+                do {
+                    _ = try await group.next()
+                    group.cancelAll()
+                } catch {
+                    process.terminate()
+                    group.cancelAll()
+                    throw error
+                }
             }
+        } onCancel: {
+            process.terminate()
         }
     }
 }
@@ -416,9 +589,29 @@ protocol ExternalProcessorRefining: Sendable {
         prompt: String,
         processor: ExternalProcessorEntry
     ) async throws -> String
+
+    func refine(
+        text: String,
+        prompt: String,
+        processor: ExternalProcessorEntry,
+        onProgress: (@Sendable (ExternalProcessorProgressEvent) -> Void)?
+    ) async throws -> String
 }
 
-protocol ExternalProcessorRunning: ExternalProcessorRefining {}
+extension ExternalProcessorRefining {
+    func refine(
+        text: String,
+        prompt: String,
+        processor: ExternalProcessorEntry,
+        onProgress _: (@Sendable (ExternalProcessorProgressEvent) -> Void)?
+    ) async throws -> String {
+        try await refine(
+            text: text,
+            prompt: prompt,
+            processor: processor
+        )
+    }
+}
 
 extension Process: ExternalProcessorProcess {}
 

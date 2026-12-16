@@ -3,10 +3,16 @@ import Foundation
 struct AppVersion: Comparable, Equatable, Sendable {
     let components: [Int]
 
+    static func strippingLeadingV(_ rawValue: String) -> String {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.first == "v" || trimmed.first == "V" {
+            return String(trimmed.dropFirst())
+        }
+        return trimmed
+    }
+
     init?(_ rawValue: String) {
-        let normalized = rawValue
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: #"^[vV]"#, with: "", options: .regularExpression)
+        let normalized = Self.strippingLeadingV(rawValue)
 
         guard !normalized.isEmpty else {
             return nil
@@ -226,9 +232,7 @@ final class GitHubReleaseUpdateChecker {
             throw AppUpdateError.invalidReleaseVersion(release.tagName)
         }
 
-        let normalizedReleaseVersion = release.tagName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: #"^[vV]"#, with: "", options: .regularExpression)
+        let normalizedReleaseVersion = AppVersion.strippingLeadingV(release.tagName)
 
         guard releaseVersion > currentVersion else {
             return .upToDate(currentVersion: currentVersionString(from: currentVersion))
@@ -251,7 +255,7 @@ final class GitHubReleaseUpdateChecker {
                 version: normalizedReleaseVersion,
                 releasePageURL: releasePageURL,
                 assetURL: assetURL,
-                notes: release.body
+                notes: release.body ?? ""
             )
         )
     }
@@ -262,8 +266,10 @@ final class GitHubReleaseUpdateChecker {
         }
 
         var request = URLRequest(url: url)
+        request.timeoutInterval = 15
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2026-03-10", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("VoicePi", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse,
@@ -283,7 +289,7 @@ final class GitHubReleaseUpdateChecker {
 private struct GitHubLatestRelease: Decodable {
     let tagName: String
     let htmlURL: String
-    let body: String
+    let body: String?
     let assets: [GitHubReleaseAsset]
 
     private enum CodingKeys: String, CodingKey {

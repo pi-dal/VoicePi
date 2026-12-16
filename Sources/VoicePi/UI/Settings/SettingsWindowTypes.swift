@@ -161,4 +161,9 @@ protocol SettingsWindowControllerDelegate: AnyObject {
     func settingsWindowControllerDidRequestPromptAccessibilityPermission(_ controller: SettingsWindowController)
     func settingsWindowControllerDidRequestRefreshPermissions(_ controller: SettingsWindowController) async
     func settingsWindowControllerDidRequestCheckForUpdates(_ controller: SettingsWindowController) async -> String
+    func settingsWindowControllerDidUpdatePromptWorkspace(_ controller: SettingsWindowController)
+}
+
+extension SettingsWindowControllerDelegate {
+    func settingsWindowControllerDidUpdatePromptWorkspace(_ controller: SettingsWindowController) {}
 }

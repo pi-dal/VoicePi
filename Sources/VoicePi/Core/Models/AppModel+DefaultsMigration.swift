@@ -5,53 +5,6 @@ import Combine
 import Foundation
 
 extension AppModel {
-    static func migratePromptWorkspace(
-        defaults: UserDefaults,
-        decoder: JSONDecoder,
-        initialLLMConfiguration: LLMConfiguration
-    ) -> PromptWorkspaceSettings {
-        if
-            let data = defaults.data(forKey: Keys.promptSettings),
-            let decoded = try? decoder.decode(PromptSettings.self, from: data),
-            let library = try? PromptLibrary.loadBundled(),
-            let resolved = try? PromptResolver.resolve(
-                appID: .voicePi,
-                globalSelection: decoded.defaultSelection,
-                appSelection: decoded.selection(for: .voicePi) ?? .inherit,
-                library: library,
-                legacyCustomPrompt: initialLLMConfiguration.refinementPrompt
-            ),
-            let middleSection = resolved.middleSection,
-            !middleSection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-            let imported = PromptPreset(
-                id: "user.imported.\(UUID().uuidString.lowercased())",
-                title: resolved.title ?? "Imported Prompt",
-                body: middleSection,
-                source: .user
-            )
-            return .init(
-                activeSelection: .preset(imported.id),
-                userPresets: [imported]
-            )
-        }
-
-        if !initialLLMConfiguration.trimmedRefinementPrompt.isEmpty {
-            let imported = PromptPreset(
-                id: "user.imported.\(UUID().uuidString.lowercased())",
-                title: "Imported Prompt",
-                body: initialLLMConfiguration.trimmedRefinementPrompt,
-                source: .user
-            )
-            return .init(
-                activeSelection: .preset(imported.id),
-                userPresets: [imported]
-            )
-        }
-
-        return .init()
-    }
-
     static func defaultActivationShortcut(defaults: UserDefaults) -> ActivationShortcut {
         if hasExistingInstallationState(defaults: defaults) {
             return .legacyDefault

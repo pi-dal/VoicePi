@@ -9,82 +9,90 @@ enum ShortcutEventSuppression {
         keyCode: CGKeyCode,
         flags: CGEventFlags
     ) -> Bool {
+        shouldSuppressFlagsChangedEvent(
+            suppressesMatchedEvents: suppressesMatchedEvents,
+            shortcut: shortcut,
+            expectedFlags: expectedFlags(for: shortcut),
+            keyCode: keyCode,
+            flags: flags
+        )
+    }
+
+    @inline(__always)
+    static func shouldSuppressFlagsChangedEvent(
+        suppressesMatchedEvents: Bool,
+        shortcut: ActivationShortcut,
+        expectedFlags: CGEventFlags,
+        keyCode: CGKeyCode,
+        flags: CGEventFlags
+    ) -> Bool {
         guard suppressesMatchedEvents else {
             return false
         }
 
-        guard shortcutIncludesModifierKey(shortcut, keyCode: keyCode) else {
+        guard normalizedFlags(flags) == expectedFlags else {
             return false
         }
 
-        return normalizedFlags(flags) == expectedFlags(for: shortcut)
+        return shortcutIncludesModifierKey(shortcut, keyCode: keyCode)
     }
 
     static func expectedFlags(for shortcut: ActivationShortcut) -> CGEventFlags {
+        let modifiers = shortcut.modifierFlags
         var flags: CGEventFlags = []
 
-        if shortcut.modifierFlags.contains(.command) {
+        if modifiers.contains(.command) {
             flags.insert(.maskCommand)
         }
-        if shortcut.modifierFlags.contains(.option) {
+        if modifiers.contains(.option) {
             flags.insert(.maskAlternate)
         }
-        if shortcut.modifierFlags.contains(.control) {
+        if modifiers.contains(.control) {
             flags.insert(.maskControl)
         }
-        if shortcut.modifierFlags.contains(.shift) {
+        if modifiers.contains(.shift) {
             flags.insert(.maskShift)
         }
-        if shortcut.modifierFlags.contains(.capsLock) {
+        if modifiers.contains(.capsLock) {
             flags.insert(.maskAlphaShift)
         }
-        if shortcut.modifierFlags.contains(.function) {
+        if modifiers.contains(.function) {
             flags.insert(.maskSecondaryFn)
         }
 
         return flags
     }
 
+    static let relevantModifierMask: CGEventFlags = [
+        .maskCommand,
+        .maskAlternate,
+        .maskControl,
+        .maskShift,
+        .maskAlphaShift,
+        .maskSecondaryFn
+    ]
+
+    @inline(__always)
     static func normalizedFlags(_ flags: CGEventFlags) -> CGEventFlags {
-        var normalized: CGEventFlags = []
-
-        if flags.contains(.maskCommand) {
-            normalized.insert(.maskCommand)
-        }
-        if flags.contains(.maskAlternate) {
-            normalized.insert(.maskAlternate)
-        }
-        if flags.contains(.maskControl) {
-            normalized.insert(.maskControl)
-        }
-        if flags.contains(.maskShift) {
-            normalized.insert(.maskShift)
-        }
-        if flags.contains(.maskAlphaShift) {
-            normalized.insert(.maskAlphaShift)
-        }
-        if flags.contains(.maskSecondaryFn) {
-            normalized.insert(.maskSecondaryFn)
-        }
-
-        return normalized
+        flags.intersection(relevantModifierMask)
     }
 
     private static func shortcutIncludesModifierKey(_ shortcut: ActivationShortcut, keyCode: CGKeyCode) -> Bool {
+        let modifiers = shortcut.modifierFlags
         if keyCode == CGKeyCode(kVK_Function) {
-            return shortcut.modifierFlags.contains(.function)
+            return modifiers.contains(.function)
         }
         if keyCode == CGKeyCode(kVK_Option) || keyCode == CGKeyCode(kVK_RightOption) {
-            return shortcut.modifierFlags.contains(.option)
+            return modifiers.contains(.option)
         }
         if keyCode == CGKeyCode(kVK_Command) || keyCode == CGKeyCode(kVK_RightCommand) {
-            return shortcut.modifierFlags.contains(.command)
+            return modifiers.contains(.command)
         }
         if keyCode == CGKeyCode(kVK_Control) || keyCode == CGKeyCode(kVK_RightControl) {
-            return shortcut.modifierFlags.contains(.control)
+            return modifiers.contains(.control)
         }
         if keyCode == CGKeyCode(kVK_Shift) || keyCode == CGKeyCode(kVK_RightShift) {
-            return shortcut.modifierFlags.contains(.shift)
+            return modifiers.contains(.shift)
         }
 
         return false

@@ -2,6 +2,33 @@ import AppKit
 import Foundation
 
 enum AppUpdateReleaseNotesRenderer {
+    private static let inlineMarkdownOptions = AttributedString.MarkdownParsingOptions(
+        interpretedSyntax: .inlineOnlyPreservingWhitespace
+    )
+    private static let newlineAttributedString = NSAttributedString(string: "\n")
+    private static let doubleNewlineAttributedString = NSAttributedString(string: "\n\n")
+    private static let bodyFont = NSFont.systemFont(ofSize: 12)
+    private static let headingFonts: [NSFont] = [
+        NSFont.systemFont(ofSize: 17.0, weight: .semibold),
+        NSFont.systemFont(ofSize: 15.0, weight: .semibold),
+        NSFont.systemFont(ofSize: 14.0, weight: .semibold),
+        NSFont.systemFont(ofSize: 13.0, weight: .semibold)
+    ]
+    private static let standardParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacing = 6
+        return style
+    }()
+    private static let listParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.defaultTabInterval = 16
+        style.tabStops = [NSTextTab(textAlignment: .left, location: 16)]
+        style.firstLineHeadIndent = 0
+        style.headIndent = 16
+        style.paragraphSpacing = 4
+        return style
+    }()
+
     static func attributedString(
         from markdown: String,
         textColor: NSColor = .secondaryLabelColor
@@ -10,53 +37,64 @@ enum AppUpdateReleaseNotesRenderer {
         let blocks = parseBlocks(markdown)
         var collectedLinks: [URL] = []
         var seenLinks: Set<String> = []
+        let bodyAttrs = bodyAttributes(textColor: textColor)
+        let listAttrs = listAttributes(textColor: textColor)
 
         for (index, block) in blocks.enumerated() {
             if index > 0 {
-                output.append(NSAttributedString(string: "\n"))
+                output.append(newlineAttributedString)
             }
 
             switch block {
             case .heading(let level, let text):
-                let rendered = inlineAttributedString(
-                    from: text,
-                    attributes: headingAttributes(level: level, textColor: textColor),
-                    textColor: textColor
+                output.append(
+                    inlineAttributedString(
+                        from: text,
+                        attributes: headingAttributes(level: level, textColor: textColor),
+                        textColor: textColor,
+                        links: &collectedLinks,
+                        seen: &seenLinks
+                    )
                 )
-                output.append(rendered)
-                collectLinks(from: rendered, links: &collectedLinks, seen: &seenLinks)
             case .unorderedListItem(let text):
-                let rendered = listItemAttributedString(
-                    marker: "•\t",
-                    text: text,
-                    attributes: listAttributes(textColor: textColor),
-                    textColor: textColor
+                output.append(
+                    listItemAttributedString(
+                        marker: "•\t",
+                        text: text,
+                        attributes: listAttrs,
+                        textColor: textColor,
+                        links: &collectedLinks,
+                        seen: &seenLinks
+                    )
                 )
-                output.append(rendered)
-                collectLinks(from: rendered, links: &collectedLinks, seen: &seenLinks)
             case .orderedListItem(let number, let text):
-                let rendered = listItemAttributedString(
-                    marker: "\(number).\t",
-                    text: text,
-                    attributes: listAttributes(textColor: textColor),
-                    textColor: textColor
+                output.append(
+                    listItemAttributedString(
+                        marker: "\(number).\t",
+                        text: text,
+                        attributes: listAttrs,
+                        textColor: textColor,
+                        links: &collectedLinks,
+                        seen: &seenLinks
+                    )
                 )
-                output.append(rendered)
-                collectLinks(from: rendered, links: &collectedLinks, seen: &seenLinks)
             case .paragraph(let text):
-                let rendered = inlineAttributedString(
-                    from: text,
-                    attributes: bodyAttributes(textColor: textColor),
-                    textColor: textColor
+                output.append(
+                    inlineAttributedString(
+                        from: text,
+                        attributes: bodyAttrs,
+                        textColor: textColor,
+                        links: &collectedLinks,
+                        seen: &seenLinks
+                    )
                 )
-                output.append(rendered)
-                collectLinks(from: rendered, links: &collectedLinks, seen: &seenLinks)
             }
         }
 
         appendLinkReferences(
             to: output,
             links: collectedLinks,
+            listAttrs: listAttrs,
             textColor: textColor
         )
 
@@ -159,7 +197,9 @@ enum AppUpdateReleaseNotesRenderer {
         marker: String,
         text: String,
         attributes: [NSAttributedString.Key: Any],
-        textColor: NSColor
+        textColor: NSColor,
+        links: inout [URL],
+        seen: inout Set<String>
     ) -> NSAttributedString {
         let line = NSMutableAttributedString(
             string: marker,
@@ -169,21 +209,52 @@ enum AppUpdateReleaseNotesRenderer {
             inlineAttributedString(
                 from: text,
                 attributes: attributes,
-                textColor: textColor
+                textColor: textColor,
+                links: &links,
+                seen: &seen
             )
         )
         return line
     }
 
+    private static func mayContainInlineMarkdown(_ text: String) -> Bool {
+        var sawDot = false
+        for byte in text.utf8 {
+            switch byte {
+            case 0x2A, // *
+                 0x5F, // _
+                 0x60, // `
+                 0x5B, // [
+                 0x5D, // ]
+                 0x7E, // ~
+                 0x5C, // \
+                 0x3C, // <
+                 0x26, // &
+                 0x21, // !
+                 0x2F, // / (http://, https://)
+                 0x40: // @ (email autolink)
+                return true
+            case 0x2E: // .
+                sawDot = true
+            default:
+                continue
+            }
+        }
+        return sawDot && text.contains("www.")
+    }
+
     private static func inlineAttributedString(
         from text: String,
         attributes: [NSAttributedString.Key: Any],
-        textColor: NSColor
+        textColor: NSColor,
+        links: inout [URL],
+        seen: inout Set<String>
     ) -> NSAttributedString {
-        let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace
-        )
-        guard let parsed = try? AttributedString(markdown: text, options: options) else {
+        if !mayContainInlineMarkdown(text) {
+            return NSAttributedString(string: text, attributes: attributes)
+        }
+
+        guard let parsed = try? AttributedString(markdown: text, options: inlineMarkdownOptions) else {
             return NSAttributedString(string: text, attributes: attributes)
         }
 
@@ -200,7 +271,7 @@ enum AppUpdateReleaseNotesRenderer {
         if let baseFont = attributes[.font] as? NSFont {
             applyBaseFont(baseFont, to: rendered)
         } else {
-            rendered.addAttribute(.font, value: NSFont.systemFont(ofSize: 12), range: fullRange)
+            rendered.addAttribute(.font, value: bodyFont, range: fullRange)
         }
 
         rendered.addAttribute(.foregroundColor, value: textColor, range: fullRange)
@@ -208,6 +279,21 @@ enum AppUpdateReleaseNotesRenderer {
             guard value != nil else { return }
             rendered.addAttribute(.foregroundColor, value: NSColor.linkColor, range: range)
             rendered.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+
+            let url: URL?
+            if let typed = value as? URL {
+                url = typed
+            } else if let raw = value as? String {
+                url = URL(string: raw)
+            } else {
+                url = nil
+            }
+            if let url {
+                let key = url.absoluteString
+                if seen.insert(key).inserted {
+                    links.append(url)
+                }
+            }
         }
 
         return rendered
@@ -245,41 +331,16 @@ enum AppUpdateReleaseNotesRenderer {
         return mapped
     }
 
-    private static func collectLinks(
-        from attributedString: NSAttributedString,
-        links: inout [URL],
-        seen: inout Set<String>
-    ) {
-        let fullRange = NSRange(location: 0, length: attributedString.length)
-        guard fullRange.length > 0 else { return }
-
-        attributedString.enumerateAttribute(.link, in: fullRange, options: []) { value, _, _ in
-            let url: URL?
-            if let typed = value as? URL {
-                url = typed
-            } else if let raw = value as? String {
-                url = URL(string: raw)
-            } else {
-                url = nil
-            }
-
-            guard let url else { return }
-            let key = url.absoluteString
-            guard !seen.contains(key) else { return }
-            seen.insert(key)
-            links.append(url)
-        }
-    }
-
     private static func appendLinkReferences(
         to output: NSMutableAttributedString,
         links: [URL],
+        listAttrs: [NSAttributedString.Key: Any],
         textColor: NSColor
     ) {
         guard !links.isEmpty else { return }
 
         if output.length > 0 {
-            output.append(NSAttributedString(string: "\n\n"))
+            output.append(doubleNewlineAttributedString)
         }
 
         output.append(
@@ -288,18 +349,18 @@ enum AppUpdateReleaseNotesRenderer {
                 attributes: headingAttributes(level: 3, textColor: textColor)
             )
         )
-        output.append(NSAttributedString(string: "\n"))
+        output.append(newlineAttributedString)
 
         for (index, url) in links.enumerated() {
             let line = NSMutableAttributedString(
                 string: "\(index + 1).\t",
-                attributes: listAttributes(textColor: textColor)
+                attributes: listAttrs
             )
             line.append(
                 NSAttributedString(
                     string: url.absoluteString,
                     attributes: linkReferenceAttributes(
-                        textColor: textColor,
+                        baseListAttributes: listAttrs,
                         url: url
                     )
                 )
@@ -307,16 +368,16 @@ enum AppUpdateReleaseNotesRenderer {
             output.append(line)
 
             if index < links.count - 1 {
-                output.append(NSAttributedString(string: "\n"))
+                output.append(newlineAttributedString)
             }
         }
     }
 
     private static func linkReferenceAttributes(
-        textColor: NSColor,
+        baseListAttributes: [NSAttributedString.Key: Any],
         url: URL
     ) -> [NSAttributedString.Key: Any] {
-        var attributes = listAttributes(textColor: textColor)
+        var attributes = baseListAttributes
         attributes[.link] = url
         attributes[.foregroundColor] = NSColor.linkColor
         attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
@@ -324,47 +385,27 @@ enum AppUpdateReleaseNotesRenderer {
     }
 
     private static func headingAttributes(level: Int, textColor: NSColor) -> [NSAttributedString.Key: Any] {
-        let clampedLevel = min(max(level, 1), 6)
-        let fontSize = switch clampedLevel {
-        case 1: 17.0
-        case 2: 15.0
-        case 3: 14.0
-        default: 13.0
-        }
-
-        let style = NSMutableParagraphStyle()
-        style.paragraphSpacing = 6
-
+        let clampedIndex = min(max(level, 1), 4) - 1
         return [
-            .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
+            .font: headingFonts[clampedIndex],
             .foregroundColor: textColor,
-            .paragraphStyle: style
+            .paragraphStyle: standardParagraphStyle
         ]
     }
 
     private static func bodyAttributes(textColor: NSColor) -> [NSAttributedString.Key: Any] {
-        let style = NSMutableParagraphStyle()
-        style.paragraphSpacing = 6
-
-        return [
-            .font: NSFont.systemFont(ofSize: 12),
+        [
+            .font: bodyFont,
             .foregroundColor: textColor,
-            .paragraphStyle: style
+            .paragraphStyle: standardParagraphStyle
         ]
     }
 
     private static func listAttributes(textColor: NSColor) -> [NSAttributedString.Key: Any] {
-        let style = NSMutableParagraphStyle()
-        style.defaultTabInterval = 16
-        style.tabStops = [NSTextTab(textAlignment: .left, location: 16)]
-        style.firstLineHeadIndent = 0
-        style.headIndent = 16
-        style.paragraphSpacing = 4
-
-        return [
-            .font: NSFont.systemFont(ofSize: 12),
+        [
+            .font: bodyFont,
             .foregroundColor: textColor,
-            .paragraphStyle: style
+            .paragraphStyle: listParagraphStyle
         ]
     }
 }

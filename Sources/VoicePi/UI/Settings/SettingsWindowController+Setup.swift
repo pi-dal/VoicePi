@@ -84,11 +84,6 @@ extension SettingsWindowController {
             SettingsWindowTheme.homeReadinessTitleColor(for: appearance, isError: false)
         }
 
-        homeLanguageLabel.font = .systemFont(ofSize: 12.5)
-        homeLanguageLabel.alignment = .left
-        homeLanguageLabel.lineBreakMode = .byWordWrapping
-        homeLanguageLabel.maximumNumberOfLines = 1
-        homeLanguageLabel.textColor = .secondaryLabelColor
         homeLanguageTitleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
         homeLanguageTitleLabel.textColor = .labelColor
         homeLanguageSubtitleLabel.font = .systemFont(ofSize: 11.5)
@@ -108,10 +103,6 @@ extension SettingsWindowController {
         homeReadinessTitleLabel.alignment = .center
         homeReadinessIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 72, weight: .semibold)
         homeReadinessIconView.imageScaling = .scaleProportionallyUpOrDown
-        homePermissionSummaryLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
-        homePermissionSummaryLabel.alignment = .center
-        homePermissionSummaryLabel.lineBreakMode = .byWordWrapping
-        homePermissionSummaryLabel.maximumNumberOfLines = 0
         homeShortcutLabel.font = .systemFont(ofSize: 12.5)
         homeShortcutLabel.alignment = .left
         homeShortcutLabel.lineBreakMode = .byWordWrapping
@@ -137,16 +128,6 @@ extension SettingsWindowController {
         homeProcessorShortcutLabel.lineBreakMode = .byWordWrapping
         homeProcessorShortcutLabel.maximumNumberOfLines = 2
         homeProcessorShortcutLabel.textColor = .secondaryLabelColor
-        homeASRLabel.font = .systemFont(ofSize: 12.5)
-        homeASRLabel.alignment = .center
-        homeASRLabel.lineBreakMode = .byWordWrapping
-        homeASRLabel.maximumNumberOfLines = 0
-        homeASRLabel.textColor = .secondaryLabelColor
-        homeLLMLabel.font = .systemFont(ofSize: 12.5)
-        homeLLMLabel.alignment = .center
-        homeLLMLabel.lineBreakMode = .byWordWrapping
-        homeLLMLabel.maximumNumberOfLines = 0
-        homeLLMLabel.textColor = .secondaryLabelColor
         homeSummaryLabel.font = .systemFont(ofSize: 15, weight: .medium)
         homeSummaryLabel.textColor = .secondaryLabelColor
         homeSummaryLabel.alignment = .center
@@ -155,48 +136,18 @@ extension SettingsWindowController {
 
         shortcutRecorderField.target = self
         shortcutRecorderField.action = #selector(shortcutRecorderChanged(_:))
-        shortcutHintLabel.font = .systemFont(ofSize: 12)
-        shortcutHintLabel.textColor = .secondaryLabelColor
-        shortcutHintLabel.alignment = .left
-        shortcutHintLabel.lineBreakMode = .byWordWrapping
-        shortcutHintLabel.maximumNumberOfLines = 0
-        shortcutHintLabel.stringValue = "Click the shortcut field, then press the combination you want to use. Standard shortcuts work without Input Monitoring. Advanced shortcuts use Input Monitoring. Accessibility is still required for paste injection and advanced shortcut suppression."
 
         cancelShortcutRecorderField.target = self
         cancelShortcutRecorderField.action = #selector(cancelShortcutRecorderChanged(_:))
-        cancelShortcutHintLabel.font = .systemFont(ofSize: 12)
-        cancelShortcutHintLabel.textColor = .secondaryLabelColor
-        cancelShortcutHintLabel.alignment = .left
-        cancelShortcutHintLabel.lineBreakMode = .byWordWrapping
-        cancelShortcutHintLabel.maximumNumberOfLines = 0
-        cancelShortcutHintLabel.stringValue = cancelShortcutHintText(for: model.cancelShortcut)
 
         modeShortcutRecorderField.target = self
         modeShortcutRecorderField.action = #selector(modeShortcutRecorderChanged(_:))
-        modeShortcutHintLabel.font = .systemFont(ofSize: 12)
-        modeShortcutHintLabel.textColor = .secondaryLabelColor
-        modeShortcutHintLabel.alignment = .left
-        modeShortcutHintLabel.lineBreakMode = .byWordWrapping
-        modeShortcutHintLabel.maximumNumberOfLines = 0
-        modeShortcutHintLabel.stringValue = "Click the shortcut field, then press the combination you want to use for quick mode switching."
 
         promptShortcutRecorderField.target = self
         promptShortcutRecorderField.action = #selector(promptShortcutRecorderChanged(_:))
-        promptShortcutHintLabel.font = .systemFont(ofSize: 12)
-        promptShortcutHintLabel.textColor = .secondaryLabelColor
-        promptShortcutHintLabel.alignment = .left
-        promptShortcutHintLabel.lineBreakMode = .byWordWrapping
-        promptShortcutHintLabel.maximumNumberOfLines = 0
-        promptShortcutHintLabel.stringValue = promptShortcutHintText(for: model.promptCycleShortcut)
 
         processorShortcutRecorderField.target = self
         processorShortcutRecorderField.action = #selector(processorShortcutRecorderChanged(_:))
-        processorShortcutHintLabel.font = .systemFont(ofSize: 12)
-        processorShortcutHintLabel.textColor = .secondaryLabelColor
-        processorShortcutHintLabel.alignment = .left
-        processorShortcutHintLabel.lineBreakMode = .byWordWrapping
-        processorShortcutHintLabel.maximumNumberOfLines = 0
-        processorShortcutHintLabel.stringValue = processorShortcutHintText(for: model.processorShortcut)
 
         configureAppearanceControl()
         homePrimaryActionButton.heightAnchor.constraint(equalToConstant: 32).isActive = true

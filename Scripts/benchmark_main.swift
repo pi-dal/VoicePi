@@ -17,16 +17,20 @@ struct VoicePiBenchmarkMain {
             _ = trace.report(outcome: .success, finishedAt: 101.900)
         }
 
+        var planSink = 0
+        var switchToggle = false
         let planBenchmark = measure(
             id: "text_injection_execution_plan_make_ns_per_op",
             title: "Text injection execution plan construction",
             iterations: 400_000
         ) {
-            _ = TextInjectionExecutionPlan.make(
-                needsInputSourceSwitch: true,
+            switchToggle.toggle()
+            planSink &+= TextInjectionExecutionPlan.make(
+                needsInputSourceSwitch: switchToggle,
                 timing: .default
             ).blockingLatencyMilliseconds
         }
+        precondition(planSink != 0)
 
         let primaryExtractorBenchmark = makeDictionarySuggestionExtractorPrimaryPathBenchmark()
         let fallbackExtractorBenchmark = makeDictionarySuggestionExtractorFallbackPathBenchmark()

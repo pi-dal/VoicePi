@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum RecordingLatencyHistoryStoreError: LocalizedError, Equatable {
     case applicationSupportDirectoryUnavailable
@@ -100,9 +101,9 @@ struct RecordingLatencySample: Codable, Equatable {
             createdAt: createdAt,
             outcome: Self.sampleOutcome(from: report.outcome),
             totalMilliseconds: report.totalMilliseconds,
-            firstPartialMilliseconds: report.measurements.firstValue(for: .firstPartialReceived),
-            stopRequestedMilliseconds: report.measurements.firstValue(for: .stopRequested),
-            transcriptResolvedMilliseconds: report.measurements.firstValue(for: .transcriptResolved)
+            firstPartialMilliseconds: report.milliseconds(for: .firstPartialReceived),
+            stopRequestedMilliseconds: report.milliseconds(for: .stopRequested),
+            transcriptResolvedMilliseconds: report.milliseconds(for: .transcriptResolved)
         )
     }
 
@@ -132,39 +133,68 @@ struct RecordingLatencyRecentSummary: Equatable {
         from samples: [RecordingLatencySample],
         maxSamples: Int = 20
     ) -> RecordingLatencyRecentSummary {
-        let recentSuccessfulSamples = samples
-            .filter { sample in
+        let limit = max(0, maxSamples)
+        var successfulSamples: [RecordingLatencySample] = []
+        successfulSamples.reserveCapacity(min(limit, samples.count))
+
+        var isDescending = true
+        var previousDate: Date?
+        for sample in samples {
+            if let prev = previousDate, sample.createdAt > prev {
+                isDescending = false
+                break
+            }
+            previousDate = sample.createdAt
+        }
+
+        if isDescending {
+            if limit > 0 {
+                for sample in samples {
+                    if case .success = sample.outcome {
+                        successfulSamples.append(sample)
+                        if successfulSamples.count == limit {
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            let filtered = samples.filter { sample in
                 if case .success = sample.outcome {
                     return true
                 }
                 return false
             }
             .sorted { $0.createdAt > $1.createdAt }
-            .prefix(max(0, maxSamples))
+            successfulSamples = Array(filtered.prefix(limit))
+        }
 
-        let successfulSamples = Array(recentSuccessfulSamples)
+        var firstPartials: [Int] = []
+        var stopToTranscripts: [Int] = []
+        var stopToDeliveries: [Int] = []
+        firstPartials.reserveCapacity(successfulSamples.count)
+        stopToTranscripts.reserveCapacity(successfulSamples.count)
+        stopToDeliveries.reserveCapacity(successfulSamples.count)
+
+        for sample in successfulSamples {
+            if let fp = sample.firstPartialMilliseconds {
+                firstPartials.append(fp)
+            }
+            if let stopMs = sample.stopRequestedMilliseconds {
+                if let trMs = sample.transcriptResolvedMilliseconds, trMs >= stopMs {
+                    stopToTranscripts.append(trMs - stopMs)
+                }
+                if sample.totalMilliseconds >= stopMs {
+                    stopToDeliveries.append(sample.totalMilliseconds - stopMs)
+                }
+            }
+        }
+
         return RecordingLatencyRecentSummary(
             successfulSessionCount: successfulSamples.count,
-            firstPartialP50Milliseconds: median(successfulSamples.compactMap(\.firstPartialMilliseconds)),
-            stopToTranscriptP50Milliseconds: median(successfulSamples.compactMap { sample in
-                guard
-                    let stopRequestedMilliseconds = sample.stopRequestedMilliseconds,
-                    let transcriptResolvedMilliseconds = sample.transcriptResolvedMilliseconds,
-                    transcriptResolvedMilliseconds >= stopRequestedMilliseconds
-                else {
-                    return nil
-                }
-                return transcriptResolvedMilliseconds - stopRequestedMilliseconds
-            }),
-            stopToDeliveryP50Milliseconds: median(successfulSamples.compactMap { sample in
-                guard
-                    let stopRequestedMilliseconds = sample.stopRequestedMilliseconds,
-                    sample.totalMilliseconds >= stopRequestedMilliseconds
-                else {
-                    return nil
-                }
-                return sample.totalMilliseconds - stopRequestedMilliseconds
-            })
+            firstPartialP50Milliseconds: median(firstPartials),
+            stopToTranscriptP50Milliseconds: median(stopToTranscripts),
+            stopToDeliveryP50Milliseconds: median(stopToDeliveries)
         )
     }
 
@@ -184,11 +214,29 @@ protocol RecordingLatencyHistoryAppending {
 }
 
 final class RecordingLatencyHistoryStore: RecordingLatencyHistoryAppending {
+    private struct FileFingerprint: Equatable {
+        let inode: UInt64
+        let size: Int64
+        let mtimeSec: Int
+        let mtimeNsec: Int
+    }
+
+    private struct CacheState: Sendable {
+        var document: RecordingLatencyHistoryDocument?
+        var fingerprint: FileFingerprint?
+    }
+
+    private struct FormatterBox: @unchecked Sendable {
+        let formatter = ISO8601DateFormatter()
+    }
+
     private let historyFileURL: URL
     private let maximumSampleCount: Int
     private let fileManager: FileManager
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let cacheLock = OSAllocatedUnfairLock(initialState: CacheState())
+    private static let corruptBackupFormatterLock = OSAllocatedUnfairLock(initialState: FormatterBox())
 
     init(
         historyFileURL: URL,
@@ -212,13 +260,33 @@ final class RecordingLatencyHistoryStore: RecordingLatencyHistoryAppending {
         )
     }
 
+    private func fileFingerprint() -> FileFingerprint? {
+        var st = stat()
+        guard stat(historyFileURL.path, &st) == 0 else { return nil }
+        return FileFingerprint(
+            inode: st.st_ino,
+            size: st.st_size,
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec
+        )
+    }
+
     private func corruptBackupURL() -> URL {
-        let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let timestamp = Self.corruptBackupFormatterLock
+            .withLock { $0.formatter.string(from: Date()) }
+            .replacingOccurrences(of: ":", with: "-")
         return historyFileURL.deletingLastPathComponent()
             .appendingPathComponent("\(historyFileURL.lastPathComponent).corrupt-\(timestamp)", isDirectory: false)
     }
 
     func load() throws -> RecordingLatencyHistoryDocument {
+        if let fp = fileFingerprint(),
+           let cached = cacheLock.withLock({ state -> RecordingLatencyHistoryDocument? in
+               state.fingerprint == fp ? state.document : nil
+           }) {
+            return cached
+        }
+
         if !fileManager.fileExists(atPath: historyFileURL.path) {
             let document = RecordingLatencyHistoryDocument()
             try save(document)
@@ -227,7 +295,13 @@ final class RecordingLatencyHistoryStore: RecordingLatencyHistoryAppending {
 
         do {
             let data = try Data(contentsOf: historyFileURL)
-            return try decoder.decode(RecordingLatencyHistoryDocument.self, from: data)
+            let document = try decoder.decode(RecordingLatencyHistoryDocument.self, from: data)
+            let fp = fileFingerprint()
+            cacheLock.withLock { state in
+                state.document = document
+                state.fingerprint = fp
+            }
+            return document
         } catch {
             let backupURL = corruptBackupURL()
             try? fileManager.removeItem(at: backupURL)
@@ -243,6 +317,11 @@ final class RecordingLatencyHistoryStore: RecordingLatencyHistoryAppending {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try encoder.encode(document)
         try data.write(to: historyFileURL, options: .atomic)
+        let fp = fileFingerprint()
+        cacheLock.withLock { state in
+            state.document = document
+            state.fingerprint = fp
+        }
     }
 
     func append(_ sample: RecordingLatencySample) throws {

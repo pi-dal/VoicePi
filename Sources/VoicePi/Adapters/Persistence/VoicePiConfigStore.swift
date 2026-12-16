@@ -39,6 +39,7 @@ private struct PromptWorkspaceManifest: Codable, Equatable {
 private struct LoadedPromptWorkspaceDocument {
     let workspace: PromptWorkspaceSettings
     let preferredPresetIDs: [String]
+    let wasLegacyEmbedded: Bool
 }
 
 final class VoicePiConfigStore {
@@ -48,6 +49,8 @@ final class VoicePiConfigStore {
     private let tomlDecoder: TOMLDecoder
     private let jsonEncoder: JSONEncoder
     private let jsonDecoder: JSONDecoder
+    private var ensuredDirectoryPaths: Set<String> = []
+    private var lastWrittenPresetBytes: [String: Data] = [:]
 
     init(
         paths: VoicePiConfigPaths = .init(),
@@ -81,9 +84,18 @@ final class VoicePiConfigStore {
 
     func ensureConfigRootExists(configuration: VoicePiFileConfiguration = .init()) throws {
         let resolved = resolvedPaths(for: configuration)
-        try fileManager.createDirectory(at: resolved.rootDirectoryURL, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: resolved.historyDirectoryURL, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: resolved.promptPresetsDirectoryURL, withIntermediateDirectories: true)
+        try ensureDirectoryExists(resolved.rootDirectoryURL)
+        try ensureDirectoryExists(resolved.historyDirectoryURL)
+        try ensureDirectoryExists(resolved.promptPresetsDirectoryURL)
+    }
+
+    private func ensureDirectoryExists(_ directoryURL: URL) throws {
+        let path = directoryURL.path
+        if ensuredDirectoryPaths.contains(path) {
+            return
+        }
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        ensuredDirectoryPaths.insert(path)
     }
 
     func loadConfiguration() throws -> VoicePiFileConfiguration {
@@ -118,25 +130,50 @@ final class VoicePiConfigStore {
         try saveTextFile(prompt, to: resolvedPaths(for: configuration).userPromptURL)
     }
 
-    func loadPromptWorkspace(configuration: VoicePiFileConfiguration) throws -> PromptWorkspaceSettings {
+    func loadPromptWorkspace(
+        configuration: VoicePiFileConfiguration,
+        normalizeLegacyStorage: Bool = false
+    ) throws -> PromptWorkspaceSettings {
         let paths = resolvedPaths(for: configuration)
         let loadedDocument = try loadPromptWorkspaceDocument(
             at: paths.promptWorkspaceURL,
             fallback: PromptWorkspaceSettings()
         )
         let filePresets = try loadPromptPresetFiles(from: paths.promptPresetsDirectoryURL)
+        let effectiveWorkspace: PromptWorkspaceSettings
         if filePresets.isEmpty {
-            return loadedDocument.workspace
+            effectiveWorkspace = loadedDocument.workspace
+        } else {
+            effectiveWorkspace = PromptWorkspaceSettings(
+                activeSelection: loadedDocument.workspace.activeSelection,
+                strictModeEnabled: loadedDocument.workspace.strictModeEnabled,
+                userPresets: orderedPromptPresets(
+                    from: filePresets,
+                    preferredIDs: loadedDocument.preferredPresetIDs
+                )
+            )
         }
 
-        return PromptWorkspaceSettings(
-            activeSelection: loadedDocument.workspace.activeSelection,
-            strictModeEnabled: loadedDocument.workspace.strictModeEnabled,
-            userPresets: orderedPromptPresets(
-                from: filePresets,
-                preferredIDs: loadedDocument.preferredPresetIDs
-            )
+        if normalizeLegacyStorage && loadedDocument.wasLegacyEmbedded {
+            try savePromptWorkspace(effectiveWorkspace, configuration: configuration)
+        }
+
+        return effectiveWorkspace
+    }
+
+    func savePromptWorkspaceManifest(
+        _ workspace: PromptWorkspaceSettings,
+        configuration: VoicePiFileConfiguration
+    ) throws {
+        let paths = resolvedPaths(for: configuration)
+        try ensureConfigRootExists(configuration: configuration)
+        let userPresets = workspace.userPresets.filter { $0.source == .user }
+        let manifest = PromptWorkspaceManifest(
+            activeSelection: workspace.activeSelection,
+            strictModeEnabled: workspace.strictModeEnabled,
+            userPresetIDs: userPresets.map(\.id)
         )
+        try saveJSONDocument(manifest, to: paths.promptWorkspaceURL)
     }
 
     func savePromptWorkspace(
@@ -147,13 +184,25 @@ final class VoicePiConfigStore {
         try ensureConfigRootExists(configuration: configuration)
 
         let userPresets = workspace.userPresets.filter { $0.source == .user }
-        try fileManager.createDirectory(at: paths.promptPresetsDirectoryURL, withIntermediateDirectories: true)
 
         var expectedFilenames: Set<String> = []
+        expectedFilenames.reserveCapacity(userPresets.count)
         for preset in userPresets {
             let fileURL = paths.promptPresetFileURL(for: preset.id)
+            let path = fileURL.path
             expectedFilenames.insert(fileURL.lastPathComponent)
-            try saveJSONDocument(preset, to: fileURL)
+
+            let encoded = try jsonEncoder.encode(preset)
+            // Skip rewriting unchanged preset files to avoid redundant atomic disk writes and mtime churn.
+            if lastWrittenPresetBytes[path] == encoded, fileManager.fileExists(atPath: path) {
+                continue
+            }
+            if let existing = try? Data(contentsOf: fileURL), existing == encoded {
+                lastWrittenPresetBytes[path] = encoded
+                continue
+            }
+            try writeDataAtomically(encoded, to: fileURL)
+            lastWrittenPresetBytes[path] = encoded
         }
 
         let existingPresetFiles = try fileManager.contentsOfDirectory(
@@ -163,6 +212,7 @@ final class VoicePiConfigStore {
 
         for fileURL in existingPresetFiles where !expectedFilenames.contains(fileURL.lastPathComponent) {
             try fileManager.removeItem(at: fileURL)
+            lastWrittenPresetBytes.removeValue(forKey: fileURL.path)
         }
 
         let manifest = PromptWorkspaceManifest(
@@ -176,29 +226,7 @@ final class VoicePiConfigStore {
     func normalizePromptWorkspaceStorageIfNeeded(
         configuration: VoicePiFileConfiguration
     ) throws {
-        let paths = resolvedPaths(for: configuration)
-        guard let legacyWorkspace = try loadLegacyEmbeddedPromptWorkspaceIfPresent(
-            at: paths.promptWorkspaceURL
-        ) else {
-            return
-        }
-
-        let filePresets = try loadPromptPresetFiles(from: paths.promptPresetsDirectoryURL)
-        let effectiveWorkspace: PromptWorkspaceSettings
-        if filePresets.isEmpty {
-            effectiveWorkspace = legacyWorkspace
-        } else {
-            effectiveWorkspace = PromptWorkspaceSettings(
-                activeSelection: legacyWorkspace.activeSelection,
-                strictModeEnabled: legacyWorkspace.strictModeEnabled,
-                userPresets: orderedPromptPresets(
-                    from: filePresets,
-                    preferredIDs: legacyWorkspace.userPresets.map(\.id)
-                )
-            )
-        }
-
-        try savePromptWorkspace(effectiveWorkspace, configuration: configuration)
+        _ = try loadPromptWorkspace(configuration: configuration, normalizeLegacyStorage: true)
     }
 
     func loadExternalProcessors(configuration: VoicePiFileConfiguration) throws -> VoicePiProcessorsDocument {
@@ -269,11 +297,19 @@ final class VoicePiConfigStore {
         guard fileManager.fileExists(atPath: url.path) else {
             return .init(
                 workspace: fallback,
-                preferredPresetIDs: fallback.userPresets.map(\.id)
+                preferredPresetIDs: fallback.userPresets.map(\.id),
+                wasLegacyEmbedded: false
             )
         }
 
         let data = try Data(contentsOf: url)
+        if data.isEmpty {
+            return .init(
+                workspace: fallback,
+                preferredPresetIDs: fallback.userPresets.map(\.id),
+                wasLegacyEmbedded: false
+            )
+        }
         if let manifest = try? jsonDecoder.decode(PromptWorkspaceManifest.self, from: data) {
             return .init(
                 workspace: PromptWorkspaceSettings(
@@ -281,14 +317,16 @@ final class VoicePiConfigStore {
                     strictModeEnabled: manifest.strictModeEnabled,
                     userPresets: []
                 ),
-                preferredPresetIDs: manifest.userPresetIDs
+                preferredPresetIDs: manifest.userPresetIDs,
+                wasLegacyEmbedded: false
             )
         }
 
         let workspace = try jsonDecoder.decode(PromptWorkspaceSettings.self, from: data)
         return .init(
             workspace: workspace,
-            preferredPresetIDs: workspace.userPresets.map(\.id)
+            preferredPresetIDs: workspace.userPresets.map(\.id),
+            wasLegacyEmbedded: !workspace.userPresets.isEmpty
         )
     }
 
@@ -310,27 +348,14 @@ final class VoicePiConfigStore {
         }
     }
 
-    private func loadLegacyEmbeddedPromptWorkspaceIfPresent(
-        at url: URL
-    ) throws -> PromptWorkspaceSettings? {
-        guard fileManager.fileExists(atPath: url.path) else {
-            return nil
-        }
-
-        let data = try Data(contentsOf: url)
-        if (try? jsonDecoder.decode(PromptWorkspaceManifest.self, from: data)) != nil {
-            return nil
-        }
-
-        let workspace = try jsonDecoder.decode(PromptWorkspaceSettings.self, from: data)
-        return workspace.userPresets.isEmpty ? nil : workspace
-    }
-
     private func orderedPromptPresets(
         from presets: [PromptPreset],
         preferredIDs: [String]
     ) -> [PromptPreset] {
-        let presetsByID = Dictionary(uniqueKeysWithValues: presets.map { ($0.id, $0) })
+        let presetsByID = Dictionary(
+            presets.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         var orderedPresets: [PromptPreset] = []
         var remainingPresets = presetsByID
 
@@ -352,10 +377,7 @@ final class VoicePiConfigStore {
     }
 
     private func saveTextFile(_ value: String, to url: URL) throws {
-        let directory = url.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        let data = Data(value.utf8)
-        try data.write(to: url, options: .atomic)
+        try writeDataAtomically(Data(value.utf8), to: url)
     }
 
     private func loadJSONDocument<T: Codable>(
@@ -368,6 +390,10 @@ final class VoicePiConfigStore {
         }
 
         let data = try Data(contentsOf: url)
+        if data.isEmpty {
+            try saveJSONDocument(fallback, to: url)
+            return fallback
+        }
         return try jsonDecoder.decode(T.self, from: data)
     }
 
@@ -375,9 +401,19 @@ final class VoicePiConfigStore {
         _ value: T,
         to url: URL
     ) throws {
-        let directory = url.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try jsonEncoder.encode(value)
-        try data.write(to: url, options: .atomic)
+        try writeDataAtomically(data, to: url)
+    }
+
+    private func writeDataAtomically(_ data: Data, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        try ensureDirectoryExists(directory)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            ensuredDirectoryPaths.remove(directory.path)
+            try ensureDirectoryExists(directory)
+            try data.write(to: url, options: .atomic)
+        }
     }
 }

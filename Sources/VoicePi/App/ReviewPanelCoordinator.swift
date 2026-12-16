@@ -60,22 +60,6 @@ final class ReviewPanelCoordinator {
         }
     }
 
-    var modeCycleRepeatTask: Task<Void, Never>? {
-        get { appController?.modeCycleRepeatTask }
-        set {
-            guard let appController else { return }
-            appController.modeCycleRepeatTask = newValue
-        }
-    }
-
-    var modeCycleSessionActive: Bool {
-        get { appController?.modeCycleSessionActive ?? false }
-        set {
-            guard let appController else { return }
-            appController.modeCycleSessionActive = newValue
-        }
-    }
-
     private func presentTransientError(_ message: String) {
         appController?.presentTransientError(message)
     }
@@ -214,10 +198,20 @@ final class ReviewPanelCoordinator {
             return
         }
 
-        let resolvedPrompt = appController?.resolvedRefinementPrompt(for: workflow)
-        let selectedPromptPresetID = AppController.normalizedResultReviewPromptPresetID(
+        let explicitPresetID = AppController.normalizedResultReviewPromptPresetID(
             selectedPromptPresetIDOverride
-        ) ?? resolvedPrompt?.presetID ?? PromptPreset.builtInDefaultID
+        )
+        let explicitTitle = selectedPromptTitleOverride.map(DictionaryNormalization.trimmed)
+        let hasExplicitTitle = !(explicitTitle?.isEmpty ?? true)
+        let resolvedPrompt: ResolvedPromptPreset?
+        if explicitPresetID != nil && hasExplicitTitle {
+            resolvedPrompt = nil
+        } else {
+            resolvedPrompt = appController?.resolvedRefinementPrompt(for: workflow)
+        }
+        let selectedPromptPresetID = explicitPresetID
+            ?? resolvedPrompt?.presetID
+            ?? PromptPreset.builtInDefaultID
         let fallbackPromptTitle = resolvedPrompt?.title ?? PromptPreset.builtInDefault.title
         let selectedPromptTitle = AppController.normalizedResultReviewPromptTitle(
             selectedPromptTitleOverride,

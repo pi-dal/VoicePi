@@ -28,6 +28,7 @@ final class ShortcutActionController {
 
     var shortcut: ActivationShortcut = ActivationShortcut(keyCodes: [], modifierFlagsRawValue: 0) {
         didSet {
+            guard oldValue != shortcut else { return }
             listenOnlyMonitor.shortcut = shortcut
             combinedMonitor.shortcut = shortcut
             registeredHotkeyMonitor.shortcut = shortcut

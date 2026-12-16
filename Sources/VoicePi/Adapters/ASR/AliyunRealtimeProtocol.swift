@@ -113,35 +113,92 @@ enum AliyunRealtimeProtocol {
         return try serializeJSON(object)
     }
 
+    private static let jsonDecoder = JSONDecoder()
+
+    private struct FlexibleInt: Decodable {
+        let value: Int
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let intVal = try? container.decode(Int.self) {
+                self.value = intVal
+            } else if let doubleVal = try? container.decode(Double.self) {
+                self.value = Int(doubleVal)
+            } else if let strVal = try? container.decode(String.self), let parsed = Int(strVal) {
+                self.value = parsed
+            } else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not an integer")
+            }
+        }
+    }
+
+    private struct AliyunServerEnvelope: Decodable {
+        struct Header: Decodable {
+            let event: String
+            let taskID: String?
+            let errorCode: String?
+            let errorMessage: String?
+
+            enum CodingKeys: String, CodingKey {
+                case event
+                case taskID = "task_id"
+                case errorCode = "error_code"
+                case errorMessage = "error_message"
+            }
+        }
+
+        struct Sentence: Decodable {
+            let text: String?
+            let heartbeat: Bool?
+            let endTime: FlexibleInt?
+
+            enum CodingKeys: String, CodingKey {
+                case text
+                case heartbeat
+                case endTime = "end_time"
+            }
+        }
+
+        struct Output: Decodable {
+            let sentence: Sentence?
+        }
+
+        struct Payload: Decodable {
+            let output: Output?
+            let sentence: Sentence?
+        }
+
+        let header: Header
+        let payload: Payload?
+    }
+
     static func parseServerMessage(_ text: String) throws -> AliyunRealtimeServerEvent {
-        guard
-            let data = text.data(using: .utf8),
-            let jsonObject = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let header = jsonObject["header"] as? [String: Any],
-            let event = header["event"] as? String
-        else {
+        let data = Data(text.utf8)
+        guard let envelope = try? jsonDecoder.decode(AliyunServerEnvelope.self, from: data) else {
             throw AliyunRealtimeProtocolError.invalidMessage
         }
 
-        let taskID = (header["task_id"] as? String) ?? ""
+        let header = envelope.header
+        let taskID = header.taskID ?? ""
 
-        switch event {
+        switch header.event {
         case "task-started":
             return .taskStarted(taskID: taskID)
         case "task-finished":
             return .taskFinished(taskID: taskID)
         case "task-failed":
-            let code = (header["error_code"] as? String) ?? "Unknown"
-            let message = (header["error_message"] as? String) ?? "Unknown error"
+            let code = header.errorCode ?? "Unknown"
+            let message = header.errorMessage ?? "Unknown error"
             return .taskFailed(taskID: taskID, code: code, message: message)
         case "result-generated":
-            let sentence = extractSentence(from: jsonObject)
-            let text = (sentence["text"] as? String) ?? ""
-            let isHeartbeat = (sentence["heartbeat"] as? Bool) ?? false
-            let endTime = intValue(sentence["end_time"])
-            return .resultGenerated(text: text, endTime: endTime, isHeartbeat: isHeartbeat)
+            let sentence = envelope.payload?.output?.sentence ?? envelope.payload?.sentence
+            return .resultGenerated(
+                text: sentence?.text ?? "",
+                endTime: sentence?.endTime?.value,
+                isHeartbeat: sentence?.heartbeat ?? false
+            )
         default:
-            throw AliyunRealtimeProtocolError.unsupportedEvent(event)
+            throw AliyunRealtimeProtocolError.unsupportedEvent(header.event)
         }
     }
 
@@ -164,37 +221,5 @@ enum AliyunRealtimeProtocol {
             throw AliyunRealtimeProtocolError.serializationFailed
         }
         return string
-    }
-
-    private static func extractSentence(from object: [String: Any]) -> [String: Any] {
-        if
-            let payload = object["payload"] as? [String: Any],
-            let output = payload["output"] as? [String: Any],
-            let sentence = output["sentence"] as? [String: Any]
-        {
-            return sentence
-        }
-
-        if
-            let payload = object["payload"] as? [String: Any],
-            let sentence = payload["sentence"] as? [String: Any]
-        {
-            return sentence
-        }
-
-        return [:]
-    }
-
-    private static func intValue(_ value: Any?) -> Int? {
-        switch value {
-        case let int as Int:
-            return int
-        case let number as NSNumber:
-            return number.intValue
-        case let string as String:
-            return Int(string)
-        default:
-            return nil
-        }
     }
 }

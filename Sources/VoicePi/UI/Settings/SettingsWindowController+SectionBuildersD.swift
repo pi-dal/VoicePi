@@ -16,60 +16,6 @@ extension SettingsWindowController {
         }
     }
 
-    func makeAboutOverviewCard(
-        title: String,
-        description: String,
-        supplementaryContent: NSView? = nil
-    ) -> NSView {
-        let card = makeCardView()
-
-        var views: [NSView] = [
-            makeSectionTitle(title),
-            makeBodyLabel(description)
-        ]
-
-        views.append(contentsOf: StatusBarController.aboutOverviewRowOrder.map { row in
-            switch row {
-            case .repository:
-                return makeSubtleLinkRow(
-                    prefix: "Repository:",
-                    linkTitle: AboutProfile.repositoryDisplay,
-                    action: #selector(openRepository)
-                )
-            case .builtBy:
-                return makeSubtleLinkRow(
-                    prefix: "Built With Love By",
-                    linkTitle: AboutProfile.author,
-                    action: #selector(openGitHubProfile)
-                )
-            case .inspiredBy:
-                return makeSubtleDoubleLinkRow(
-                    prefix: "Inspired by",
-                    firstLinkTitle: AboutProfile.inspirationAuthorDisplay,
-                    firstAction: #selector(openInspirationAuthor),
-                    infix: "and",
-                    secondLinkTitle: "this tweet",
-                    secondAction: #selector(openInspirationPost)
-                )
-            }
-        })
-
-        if let supplementaryContent {
-            let divider = NSBox()
-            divider.boxType = .separator
-            views.append(divider)
-            views.append(supplementaryContent)
-        }
-
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.spacing = 10
-        stack.alignment = .leading
-
-        pinCardContent(stack, into: card)
-        return card
-    }
-
     func makeUpdateExperienceSection() -> NSView {
         let iconView = NSImageView()
         iconView.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath.circle", accessibilityDescription: "Updates")
@@ -201,44 +147,6 @@ extension SettingsWindowController {
         return row
     }
 
-    func makeAboutMetaRow(title: String, valueView: NSTextField) -> NSView {
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        titleLabel.textColor = .secondaryLabelColor
-
-        let stack = NSStackView(views: [titleLabel, valueView])
-        stack.orientation = .vertical
-        stack.spacing = 4
-        stack.alignment = .leading
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
-        return stack
-    }
-
-    func makeAboutLinkRow(title: String, valueView: NSTextField, buttonTitle: String, action: Selector) -> NSView {
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        titleLabel.textColor = .secondaryLabelColor
-
-        let button = makeSecondaryActionButton(title: buttonTitle, action: action)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        valueView.maximumNumberOfLines = 1
-        valueView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        valueView.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let valueRow = NSStackView(views: [valueView, NSView(), button])
-        valueRow.orientation = .horizontal
-        valueRow.alignment = .centerY
-        valueRow.spacing = 8
-
-        let stack = NSStackView(views: [titleLabel, valueRow])
-        stack.orientation = .vertical
-        stack.spacing = 4
-        stack.alignment = .leading
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
-        return stack
-    }
-
     func makeVerticalStack(_ views: [NSView], spacing: CGFloat) -> NSStackView {
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
@@ -276,68 +184,6 @@ extension SettingsWindowController {
         left.setContentHuggingPriority(.required, for: .vertical)
         right.setContentHuggingPriority(.required, for: .vertical)
         return stack
-    }
-
-    func makeTwoColumnGrid(_ views: [NSView]) -> NSView {
-        let rows = stride(from: 0, to: views.count, by: 2).map { index -> NSView in
-            let rowViews = Array(views[index..<min(index + 2, views.count)])
-            let row = NSStackView(views: rowViews)
-            row.orientation = .horizontal
-            row.spacing = SettingsLayoutMetrics.twoColumnSpacing
-            row.alignment = .top
-            row.distribution = .fillEqually
-            return row
-        }
-
-        let stack = NSStackView(views: rows)
-        stack.orientation = .vertical
-        stack.spacing = SettingsLayoutMetrics.pageSpacing
-        stack.alignment = .leading
-        return stack
-    }
-
-    func makeCompactPermissionRow(
-        icon: String,
-        title: String,
-        description: String,
-        statusLabel: NSTextField,
-        actionButton: NSButton
-    ) -> NSView {
-        let accentColor = NSColor(name: nil) { appearance in
-            SettingsWindowTheme.palette(for: appearance).accent
-        }
-
-        let iconView = NSImageView()
-        iconView.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
-        iconView.contentTintColor = accentColor
-        iconView.setContentHuggingPriority(.required, for: .horizontal)
-
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        titleLabel.textColor = .labelColor
-
-        let descriptionLabel = makeBodyLabel(description)
-        descriptionLabel.maximumNumberOfLines = 2
-
-        let textStack = NSStackView(views: [titleLabel, descriptionLabel])
-        textStack.orientation = .vertical
-        textStack.spacing = 4
-        textStack.alignment = .leading
-
-        let statusStack = NSStackView(views: [makeStatusPill(label: statusLabel), actionButton])
-        statusStack.orientation = .horizontal
-        statusStack.spacing = 10
-        statusStack.alignment = .centerY
-        statusStack.setContentHuggingPriority(.required, for: .horizontal)
-        statusStack.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        let rowContent = NSStackView(views: [iconView, textStack, NSView(), statusStack])
-        rowContent.orientation = .horizontal
-        rowContent.alignment = .centerY
-        rowContent.spacing = 12
-
-        return makeCompactListRow(content: rowContent)
     }
 
     func makePermissionOverviewCard(
@@ -418,48 +264,6 @@ extension SettingsWindowController {
             verticalPadding: 14
         )
         card.heightAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true
-        return card
-    }
-
-    func makePermissionCard(
-        icon: String,
-        title: String,
-        description: String,
-        statusLabel: NSTextField?,
-        primaryButton: NSButton,
-        secondaryButtons: [NSButton]
-    ) -> NSView {
-        let card = makeCardView()
-
-        let iconView = NSImageView()
-        iconView.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
-
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-
-        let descriptionLabel = makeBodyLabel(description)
-
-        let headerStack = NSStackView(views: [iconView, titleLabel, NSView()])
-        headerStack.orientation = .horizontal
-        headerStack.alignment = .centerY
-        headerStack.spacing = 10
-
-        if let statusLabel {
-            let statusPill = makeStatusPill(label: statusLabel)
-            headerStack.addArrangedSubview(statusPill)
-        }
-
-        var buttons = [primaryButton]
-        buttons.append(contentsOf: secondaryButtons)
-        let buttonRow = makeButtonGroup(buttons)
-
-        let stack = NSStackView(views: [headerStack, descriptionLabel, buttonRow])
-        stack.orientation = .vertical
-        stack.spacing = SettingsLayoutMetrics.pageSpacing
-        stack.alignment = .leading
-
-        pinCardContent(stack, into: card)
         return card
     }
 

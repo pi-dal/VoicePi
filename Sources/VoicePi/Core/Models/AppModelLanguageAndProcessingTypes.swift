@@ -251,8 +251,9 @@ enum RefinementProvider: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-enum ExternalProcessorKind: String, CaseIterable, Identifiable, Codable {
+enum ExternalProcessorKind: String, CaseIterable, Identifiable, Codable, Sendable {
     case almaCLI
+    case acp
 
     var id: String { rawValue }
 
@@ -260,6 +261,57 @@ enum ExternalProcessorKind: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .almaCLI:
             return "Alma CLI"
+        case .acp:
+            return "ACP Agent"
+        }
+    }
+}
+
+enum ACPPermissionPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
+    case denyAll
+    case allowReadOnly
+    case allowAll
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .denyAll:
+            return "Deny All (Text Only)"
+        case .allowReadOnly:
+            return "Allow Read-Only"
+        case .allowAll:
+            return "Allow All Tools"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .denyAll:
+            return "Deny All"
+        case .allowReadOnly:
+            return "Read-Only"
+        case .allowAll:
+            return "Allow All"
+        }
+    }
+
+    func allows(toolKind: String?) -> Bool {
+        switch self {
+        case .denyAll:
+            return false
+        case .allowReadOnly:
+            guard let toolKind else {
+                return false
+            }
+            switch toolKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "read", "search", "think":
+                return true
+            default:
+                return false
+            }
+        case .allowAll:
+            return true
         }
     }
 }

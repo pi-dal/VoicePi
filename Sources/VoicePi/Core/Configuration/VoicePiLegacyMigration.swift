@@ -6,8 +6,8 @@ struct VoicePiLegacyMigration {
 
     let defaults: UserDefaults
     let configStore: VoicePiConfigStore
-    let legacyDictionaryStore: DictionaryStoring
-    let legacyHistoryStore: HistoryStoring
+    private let legacyDictionaryStoreOverride: DictionaryStoring?
+    private let legacyHistoryStoreOverride: HistoryStoring?
     let jsonDecoder: JSONDecoder
     let jsonEncoder: JSONEncoder
     let fileManager: FileManager
@@ -23,16 +23,24 @@ struct VoicePiLegacyMigration {
     ) {
         self.defaults = defaults
         self.configStore = configStore
-        self.legacyDictionaryStore = legacyDictionaryStore ?? (try? DictionaryStore(fileManager: fileManager)) ?? DictionaryStore(
-            dictionaryFileURL: fileManager.temporaryDirectory.appendingPathComponent("VoicePi.LegacyDictionaryFallback.json"),
-            suggestionsFileURL: fileManager.temporaryDirectory.appendingPathComponent("VoicePi.LegacyDictionarySuggestionsFallback.json")
-        )
-        self.legacyHistoryStore = legacyHistoryStore ?? (try? HistoryStore(fileManager: fileManager)) ?? HistoryStore(
-            historyFileURL: fileManager.temporaryDirectory.appendingPathComponent("VoicePi.LegacyHistoryFallback.json")
-        )
+        self.legacyDictionaryStoreOverride = legacyDictionaryStore
+        self.legacyHistoryStoreOverride = legacyHistoryStore
         self.jsonDecoder = jsonDecoder
         self.jsonEncoder = jsonEncoder
         self.fileManager = fileManager
+    }
+
+    private func resolvedLegacyDictionaryStore() -> DictionaryStoring {
+        legacyDictionaryStoreOverride ?? (try? DictionaryStore(fileManager: fileManager)) ?? DictionaryStore(
+            dictionaryFileURL: fileManager.temporaryDirectory.appendingPathComponent("VoicePi.LegacyDictionaryFallback.json"),
+            suggestionsFileURL: fileManager.temporaryDirectory.appendingPathComponent("VoicePi.LegacyDictionarySuggestionsFallback.json")
+        )
+    }
+
+    private func resolvedLegacyHistoryStore() -> HistoryStoring {
+        legacyHistoryStoreOverride ?? (try? HistoryStore(fileManager: fileManager)) ?? HistoryStore(
+            historyFileURL: fileManager.temporaryDirectory.appendingPathComponent("VoicePi.LegacyHistoryFallback.json")
+        )
     }
 
     func runIfNeeded() throws {
@@ -210,29 +218,37 @@ struct VoicePiLegacyMigration {
         configuration: VoicePiFileConfiguration,
         resolvedPaths: VoicePiConfigPaths
     ) throws {
-        if !fileManager.fileExists(atPath: resolvedPaths.dictionaryURL.path) {
-            let dictionary = try legacyDictionaryStore.loadDictionary()
+        let needsDictionary = !fileManager.fileExists(atPath: resolvedPaths.dictionaryURL.path)
+        let needsSuggestions = !fileManager.fileExists(atPath: resolvedPaths.dictionarySuggestionsURL.path)
+        guard needsDictionary || needsSuggestions else { return }
+
+        let legacyStore = resolvedLegacyDictionaryStore()
+        if needsDictionary {
+            let dictionary = try legacyStore.loadDictionary()
             try configStore.saveDictionary(dictionary, configuration: configuration)
         }
-        if !fileManager.fileExists(atPath: resolvedPaths.dictionarySuggestionsURL.path) {
-            let suggestions = try legacyDictionaryStore.loadSuggestions()
+        if needsSuggestions {
+            let suggestions = try legacyStore.loadSuggestions()
             try configStore.saveDictionarySuggestions(suggestions, configuration: configuration)
         }
     }
 
     private func migrateHistory(resolvedPaths: VoicePiConfigPaths) throws {
-        let document = try legacyHistoryStore.loadHistory()
+        let document = try resolvedLegacyHistoryStore().loadHistory()
         try fileManager.createDirectory(at: resolvedPaths.historyDirectoryURL, withIntermediateDirectories: true)
 
         let grouped = Dictionary(grouping: document.entries) { entry in
             VoicePiConfigPaths.historyMonthString(for: entry.createdAt)
         }
 
+        let lineEncoder = JSONEncoder()
+        lineEncoder.outputFormatting = [.sortedKeys]
+
         for month in grouped.keys.sorted() {
             let entries = grouped[month] ?? []
             let lines = try entries
                 .sorted(by: { $0.createdAt > $1.createdAt })
-                .map(encodeHistoryJSONLLine)
+                .map { try encodeHistoryJSONLLine($0, encoder: lineEncoder) }
                 .joined(separator: "\n")
             let payload = lines.isEmpty ? "" : "\(lines)\n"
             let url = resolvedPaths.historyDirectoryURL.appendingPathComponent("\(month).jsonl", isDirectory: false)
@@ -243,9 +259,7 @@ struct VoicePiLegacyMigration {
         }
     }
 
-    private func encodeHistoryJSONLLine(_ entry: HistoryEntry) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
+    private func encodeHistoryJSONLLine(_ entry: HistoryEntry, encoder: JSONEncoder) throws -> String {
         let record = HistoryJSONLRecord(
             id: entry.id,
             text: entry.text,
@@ -298,9 +312,9 @@ struct VoicePiLegacyMigration {
     private func loadEnum<T: RawRepresentable>(
         _ type: T.Type,
         key: String,
-        fallback: T
+        fallback: @autoclosure () -> T
     ) -> T where T.RawValue == String {
-        loadOptionalEnum(type, key: key) ?? fallback
+        loadOptionalEnum(type, key: key) ?? fallback()
     }
 
     private func loadOptionalEnum<T: RawRepresentable>(
@@ -314,10 +328,10 @@ struct VoicePiLegacyMigration {
     private func decodeDefaultsValue<T: Decodable>(
         _ type: T.Type,
         key: String,
-        fallback: T
+        fallback: @autoclosure () -> T
     ) -> T {
-        guard let data = defaults.data(forKey: key) else { return fallback }
-        guard let value = try? jsonDecoder.decode(type, from: data) else { return fallback }
+        guard let data = defaults.data(forKey: key) else { return fallback() }
+        guard let value = try? jsonDecoder.decode(type, from: data) else { return fallback() }
         return value
     }
 

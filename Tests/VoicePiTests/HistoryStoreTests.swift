@@ -223,4 +223,76 @@ struct HistoryStoreTests {
         #expect(appendedRecord.text == "Current month entry")
         #expect(appendedRecord.recordingDurationMilliseconds == 654)
     }
+
+    @Test
+    @MainActor
+    func monthlyJSONLDeletePreservesOtherMonthsAndEntriesBeyondCap() throws {
+        let fileManager = FileManager()
+        let root = fileManager.temporaryDirectory
+            .appendingPathComponent("VoicePiTests.History.DeleteSafe.\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: root) }
+
+        let store = HistoryStore(historyDirectoryURL: root, fileManager: fileManager)
+        let defaults = UserDefaults(suiteName: "VoicePiTests.historyDeleteSafe.\(UUID().uuidString)")!
+
+        // Write an archived older month file that sits beyond the 200-entry load cap.
+        let archivedDate = Date(timeIntervalSince1970: 1_577_836_800) // 2020-01-01T00:00:00Z
+        let archivedFileURL = root.appendingPathComponent("2020-01.jsonl", isDirectory: false)
+        let archivedEntry = HistoryEntry(text: "Archived entry", createdAt: archivedDate)
+        let archivedLine = String(decoding: try JSONEncoder().encode(MonthlyHistoryJSONLFixtureRecord(entry: archivedEntry)), as: UTF8.self)
+        try "\(archivedLine)\n".write(to: archivedFileURL, atomically: true, encoding: .utf8)
+
+        // Write 201 entries in current month so archived month is beyond maximumEntryCount.
+        let currentMonth = VoicePiConfigPaths.historyMonthString(for: Date())
+        let currentMonthURL = root.appendingPathComponent("\(currentMonth).jsonl", isDirectory: false)
+        var lines: [String] = []
+        let now = Date()
+        for index in 0..<(HistoryStore.maximumEntryCount + 1) {
+            let entry = HistoryEntry(
+                text: "Current \(index)",
+                createdAt: now.addingTimeInterval(Double(-index))
+            )
+            let encoded = try JSONEncoder().encode(MonthlyHistoryJSONLFixtureRecord(entry: entry))
+            lines.append(String(decoding: encoded, as: UTF8.self))
+        }
+        try (lines.joined(separator: "\n") + "\n").write(to: currentMonthURL, atomically: true, encoding: .utf8)
+
+        let model = AppModel(defaults: defaults, historyStore: store)
+        let newestID = try #require(model.historyEntries.first?.id)
+        model.deleteHistoryEntry(id: newestID)
+
+        // Archived month file MUST still exist untouched!
+        #expect(fileManager.fileExists(atPath: archivedFileURL.path))
+        let archivedAfter = try String(contentsOf: archivedFileURL, encoding: .utf8)
+        #expect(archivedAfter.contains("Archived entry"))
+        #expect(model.historyEntries.contains(where: { $0.id == newestID }) == false)
+    }
+
+    @Test
+    func historyMonthStringMatchesUTCGregorianYearMonth() {
+        // 2020-01-01T00:00:00Z
+        #expect(VoicePiConfigPaths.historyMonthString(for: Date(timeIntervalSince1970: 1_577_836_800)) == "2020-01")
+        // 2026-12-31T23:59:59Z
+        #expect(VoicePiConfigPaths.historyMonthString(for: Date(timeIntervalSince1970: 1_798_761_599)) == "2026-12")
+    }
+
+    @Test
+    func monthlyJSONLLoadSkipsCorruptLineInsteadOfFailingAllHistory() throws {
+        let fileManager = FileManager()
+        let root = fileManager.temporaryDirectory
+            .appendingPathComponent("VoicePiTests.History.CorruptLine.\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: root) }
+
+        let store = HistoryStore(historyDirectoryURL: root, fileManager: fileManager)
+        let valid = HistoryEntry(text: "Valid transcript")
+        let validLine = String(decoding: try JSONEncoder().encode(MonthlyHistoryJSONLFixtureRecord(entry: valid)), as: UTF8.self)
+        let fileURL = root.appendingPathComponent("2026-04.jsonl", isDirectory: false)
+        try "{corrupt json\n\(validLine)\n".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let loaded = try store.loadHistory()
+        #expect(loaded.entries.count == 1)
+        #expect(loaded.entries.first?.text == "Valid transcript")
+    }
 }

@@ -213,6 +213,65 @@ struct DictionaryStoreTests {
         #expect(result.dictionary.entries[0].aliases == ["postgre", "Postgres"])
         #expect(try store.loadSuggestions().suggestions.isEmpty)
     }
+
+    @Test
+    func approveSuggestionKeepsPendingSuggestionWhenDictionarySaveFails() throws {
+        let fixture = try DictionaryStoreFixture()
+        defer { fixture.cleanup() }
+
+        // Place a directory at dictionaryURL so saving the dictionary fails.
+        let blockingDir = fixture.dictionaryURL
+        try FileManager.default.createDirectory(at: blockingDir, withIntermediateDirectories: true)
+
+        let suggestion = DictionarySuggestion(
+            id: UUID(uuidString: "dddddddd-dddd-dddd-dddd-dddddddddddd")!,
+            originalFragment: "postgre",
+            correctedFragment: "PostgreSQL",
+            proposedCanonical: "PostgreSQL",
+            proposedAliases: ["postgre"]
+        )
+        let store = fixture.makeStore()
+        try store.saveSuggestions(.init(suggestions: [suggestion]))
+
+        #expect(throws: Error.self) {
+            _ = try store.approveSuggestion(id: suggestion.id)
+        }
+
+        // Suggestion must NOT have been deleted before dictionary save succeeded.
+        let remaining = try store.loadSuggestions()
+        #expect(remaining.suggestions == [suggestion])
+    }
+
+    @Test
+    @MainActor
+    func duplicateSuggestionSkipsRedundantDiskWrite() throws {
+        let fixture = try DictionaryStoreFixture()
+        defer { fixture.cleanup() }
+
+        let defaults = UserDefaults(suiteName: "VoicePiTests.DupSuggestion.\(UUID().uuidString)")!
+        let store = fixture.makeStore()
+        let model = AppModel(defaults: defaults, dictionaryStore: store)
+
+        let suggestion = DictionarySuggestion(
+            originalFragment: "kube",
+            correctedFragment: "Kubernetes",
+            proposedCanonical: "Kubernetes",
+            proposedAliases: ["kube"],
+            sourceApplication: "com.example.app"
+        )
+        #expect(model.enqueueDictionarySuggestion(suggestion) == true)
+
+        let sentinelDate = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes(
+            [.modificationDate: sentinelDate],
+            ofItemAtPath: fixture.suggestionsURL.path
+        )
+
+        #expect(model.enqueueDictionarySuggestion(suggestion) == false)
+        let attrs = try FileManager.default.attributesOfItem(atPath: fixture.suggestionsURL.path)
+        let modified = try #require(attrs[.modificationDate] as? Date)
+        #expect(abs(modified.timeIntervalSince(sentinelDate)) < 0.01)
+    }
 }
 
 private struct DictionaryStoreFixture {

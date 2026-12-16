@@ -6,14 +6,22 @@ struct FloatingPanelSizingState: Equatable {
     mutating func preferredSize(
         for phase: FloatingPanelController.Phase,
         transcript: String,
-        sourcePreview: String?
+        sourcePreview: String?,
+        measuredTextWidth: CGFloat? = nil
     ) -> CGSize {
         switch phase {
         case .recording:
+            if let lockedRecordingWidth, lockedRecordingWidth >= FloatingPanelSupport.maximumBannerWidth {
+                return CGSize(
+                    width: lockedRecordingWidth,
+                    height: FloatingPanelSupport.bannerPreferredHeight(sourcePreview: sourcePreview)
+                )
+            }
             let computedWidth = FloatingPanelSupport.bannerPreferredWidth(
                 for: phase,
                 transcript: transcript,
-                sourcePreview: sourcePreview
+                sourcePreview: sourcePreview,
+                measuredTextWidth: measuredTextWidth
             )
             let width = max(lockedRecordingWidth ?? 0, computedWidth)
             lockedRecordingWidth = width
@@ -27,7 +35,8 @@ struct FloatingPanelSizingState: Equatable {
                 width: FloatingPanelSupport.bannerPreferredWidth(
                     for: phase,
                     transcript: transcript,
-                    sourcePreview: sourcePreview
+                    sourcePreview: sourcePreview,
+                    measuredTextWidth: measuredTextWidth
                 ),
                 height: FloatingPanelSupport.bannerPreferredHeight(sourcePreview: sourcePreview)
             )
@@ -61,13 +70,15 @@ enum FloatingPanelSupport {
         for phase: FloatingPanelController.Phase,
         transcript: String,
         sourcePreview: String? = nil,
-        font: NSFont = .systemFont(ofSize: 15, weight: .medium)
+        font: NSFont = .systemFont(ofSize: 15, weight: .medium),
+        measuredTextWidth: CGFloat? = nil
     ) -> CGFloat {
+        let resolvedTextWidth = measuredTextWidth ?? measuredTranscriptWidth(for: transcript, font: font)
         let elasticTextWidth = max(
             160,
             min(
                 maximumVisibleTranscriptWidth(for: phase),
-                measuredTranscriptWidth(for: transcript, font: font) + 8
+                resolvedTextWidth + 8
             )
         )
         let indicatorSpacing = phase == .refining ? refiningIndicatorSpacing : recordingIndicatorSpacing

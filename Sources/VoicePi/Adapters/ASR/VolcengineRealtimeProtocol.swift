@@ -171,13 +171,18 @@ enum VolcengineRealtimeProtocol {
             throw VolcengineRealtimeProtocolError.serializationFailed
         }
 
-        let header = makeHeader(
+        var frame = Data()
+        frame.reserveCapacity(8 + payloadData.count)
+        appendHeader(
+            to: &frame,
             messageType: .fullClientRequest,
             flags: 0,
             serialization: .json,
             compression: .none
         )
-        return header + uint32Data(UInt32(payloadData.count)) + payloadData
+        appendBigEndianUInt32(UInt32(payloadData.count), to: &frame)
+        frame.append(payloadData)
+        return frame
     }
 
     static func makeAudioFrame(
@@ -188,16 +193,19 @@ enum VolcengineRealtimeProtocol {
         let absSequence = max(Int32(1), abs(sequence))
         let sequenceValue = isFinal ? -absSequence : absSequence
         let flags = isFinal ? negativeSequenceFlag : positiveSequenceFlag
-        let header = makeHeader(
+        var frame = Data()
+        frame.reserveCapacity(12 + audioChunk.count)
+        appendHeader(
+            to: &frame,
             messageType: .audioOnlyRequest,
             flags: flags,
             serialization: .none,
             compression: .none
         )
-        return header
-            + int32Data(sequenceValue)
-            + uint32Data(UInt32(audioChunk.count))
-            + audioChunk
+        appendBigEndianInt32(sequenceValue, to: &frame)
+        appendBigEndianUInt32(UInt32(audioChunk.count), to: &frame)
+        frame.append(audioChunk)
+        return frame
     }
 
     static func appendAndChunkPCM(
@@ -252,72 +260,76 @@ enum VolcengineRealtimeProtocol {
     }
 
     private static func parseFrame(_ data: Data) throws -> ParsedFrame {
-        let bytes = [UInt8](data)
-        guard bytes.count >= 4 else {
+        let count = data.count
+        guard count >= 4 else {
             throw VolcengineRealtimeProtocolError.invalidMessage
         }
 
-        let version = bytes[0] >> 4
-        guard version == protocolVersion else {
-            throw VolcengineRealtimeProtocolError.invalidMessage
-        }
-
-        let headerWordCount = Int(bytes[0] & 0x0F)
-        let headerLength = headerWordCount * 4
-        guard headerWordCount >= 1, bytes.count >= headerLength else {
-            throw VolcengineRealtimeProtocolError.invalidMessage
-        }
-
-        let messageTypeRaw = bytes[1] >> 4
-        guard let messageType = MessageType(rawValue: messageTypeRaw) else {
-            throw VolcengineRealtimeProtocolError.unsupportedMessageType
-        }
-        let flags = bytes[1] & 0x0F
-
-        let serializationRaw = bytes[2] >> 4
-        guard let serialization = SerializationMethod(rawValue: serializationRaw) else {
-            throw VolcengineRealtimeProtocolError.invalidMessage
-        }
-
-        let compressionRaw = bytes[2] & 0x0F
-        guard let compression = CompressionType(rawValue: compressionRaw) else {
-            throw VolcengineRealtimeProtocolError.invalidMessage
-        }
-
-        var cursor = headerLength
-        var sequence: Int32?
-        if messageType == .serverACK || messageType == .fullServerResponse || messageType == .serverErrorResponse {
-            if let parsedSequence = int32Value(in: bytes, offset: cursor) {
-                sequence = parsedSequence
-                cursor += 4
+        return try data.withUnsafeBytes { rawBuffer -> ParsedFrame in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            let version = bytes[0] >> 4
+            guard version == protocolVersion else {
+                throw VolcengineRealtimeProtocolError.invalidMessage
             }
-        }
 
-        let payload: Data
-        if let declaredLength = uint32Value(in: bytes, offset: cursor) {
-            cursor += 4
-            let length = Int(declaredLength)
-            if length > 0, bytes.count >= cursor + length {
-                payload = Data(bytes[cursor..<(cursor + length)])
-            } else if bytes.count > cursor {
-                payload = Data(bytes[cursor..<bytes.count])
+            let headerWordCount = Int(bytes[0] & 0x0F)
+            let headerLength = headerWordCount * 4
+            guard headerWordCount >= 1, count >= headerLength else {
+                throw VolcengineRealtimeProtocolError.invalidMessage
+            }
+
+            let messageTypeRaw = bytes[1] >> 4
+            guard let messageType = MessageType(rawValue: messageTypeRaw) else {
+                throw VolcengineRealtimeProtocolError.unsupportedMessageType
+            }
+            let flags = bytes[1] & 0x0F
+
+            let serializationRaw = bytes[2] >> 4
+            guard let serialization = SerializationMethod(rawValue: serializationRaw) else {
+                throw VolcengineRealtimeProtocolError.invalidMessage
+            }
+
+            let compressionRaw = bytes[2] & 0x0F
+            guard let compression = CompressionType(rawValue: compressionRaw) else {
+                throw VolcengineRealtimeProtocolError.invalidMessage
+            }
+
+            var cursor = headerLength
+            var sequence: Int32?
+            if messageType == .serverACK || messageType == .fullServerResponse || messageType == .serverErrorResponse {
+                if let parsedSequence = int32Value(in: bytes, offset: cursor) {
+                    sequence = parsedSequence
+                    cursor += 4
+                }
+            }
+
+            let payload: Data
+            let baseStart = data.startIndex
+            if let declaredLength = uint32Value(in: bytes, offset: cursor) {
+                cursor += 4
+                let length = Int(declaredLength)
+                if length > 0, count >= cursor + length {
+                    payload = data[(baseStart + cursor)..<(baseStart + cursor + length)]
+                } else if count > cursor {
+                    payload = data[(baseStart + cursor)..<(baseStart + count)]
+                } else {
+                    payload = Data()
+                }
+            } else if count > cursor {
+                payload = data[(baseStart + cursor)..<(baseStart + count)]
             } else {
                 payload = Data()
             }
-        } else if bytes.count > cursor {
-            payload = Data(bytes[cursor..<bytes.count])
-        } else {
-            payload = Data()
-        }
 
-        return ParsedFrame(
-            messageType: messageType,
-            flags: flags,
-            sequence: sequence,
-            serialization: serialization,
-            compression: compression,
-            payload: payload
-        )
+            return ParsedFrame(
+                messageType: messageType,
+                flags: flags,
+                sequence: sequence,
+                serialization: serialization,
+                compression: compression,
+                payload: payload
+            )
+        }
     }
 
     private static func decodePayload(from frame: ParsedFrame) throws -> [String: Any]? {
@@ -359,6 +371,16 @@ enum VolcengineRealtimeProtocol {
         return nil
     }
 
+    private static let finalStatusStrings: Set<String> = [
+        "final", "finished", "done", "completed", "complete", "end"
+    ]
+    private static let directTranscriptKeys: [String] = ["text", "transcript", "recognized_text", "sentence"]
+    private static let utteranceTranscriptKeys: [String] = ["text", "transcript", "sentence"]
+    private static let nestedTranscriptKeys: [String] = ["result", "results", "payload_msg", "payload", "data", "response"]
+    private static let errorCodeKeys: [String] = ["code", "error_code", "status_code"]
+    private static let errorMessageKeys: [String] = ["error_message", "error_msg", "message", "msg", "error", "detail"]
+    private static let explicitErrorKeys: Set<String> = ["error", "error_message", "error_msg"]
+
     private static func payloadIndicatesFinal(_ payload: [String: Any]) -> Bool {
         if boolValue(payload["is_final"]) == true
             || boolValue(payload["final"]) == true
@@ -375,7 +397,7 @@ enum VolcengineRealtimeProtocol {
         }
 
         if let status = stringValue(payload["status"])?.lowercased() {
-            return ["final", "finished", "done", "completed", "complete", "end"].contains(status)
+            return finalStatusStrings.contains(status)
         }
 
         return false
@@ -384,14 +406,14 @@ enum VolcengineRealtimeProtocol {
     private static func extractTranscript(from payload: [String: Any]) -> String {
         if let direct = firstNonEmptyString(
             in: payload,
-            keys: ["text", "transcript", "recognized_text", "sentence"]
+            keys: directTranscriptKeys
         ) {
             return direct
         }
 
         if let utterances = payload["utterances"] as? [[String: Any]] {
             let text = utterances
-                .compactMap { firstNonEmptyString(in: $0, keys: ["text", "transcript", "sentence"]) }
+                .compactMap { firstNonEmptyString(in: $0, keys: utteranceTranscriptKeys) }
                 .joined(separator: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
@@ -399,7 +421,7 @@ enum VolcengineRealtimeProtocol {
             }
         }
 
-        for key in ["result", "results", "payload_msg", "payload", "data", "response"] {
+        for key in nestedTranscriptKeys {
             guard let value = payload[key] else { continue }
             let text = extractTranscript(fromAny: value)
             if !text.isEmpty {
@@ -444,23 +466,28 @@ enum VolcengineRealtimeProtocol {
     }
 
     private static func extractFailure(from payload: [String: Any]) -> (code: String, message: String)? {
-        let code = firstNonEmptyString(
-            in: payload,
-            keys: ["code", "error_code", "status_code", "status"]
-        )
-        let message = firstNonEmptyString(
-            in: payload,
-            keys: ["error_message", "error_msg", "message", "msg", "error", "detail"]
-        )
+        let explicitCode = firstNonEmptyString(in: payload, keys: errorCodeKeys)
+        let message = firstNonEmptyString(in: payload, keys: errorMessageKeys)
 
-        if let code, !isSuccessCode(code) {
-            return (code, message ?? "Volcengine realtime request failed.")
+        if let explicitCode, !isSuccessCode(explicitCode) {
+            return (explicitCode, message ?? "Volcengine realtime request failed.")
+        }
+
+        // Only treat "status" as a failure if it is neither a success code nor a valid final-state indicator.
+        if let rawStatus = payload["status"],
+           let statusText = stringValue(rawStatus),
+           !isSuccessCode(statusText) {
+            let isFinalStatus = (intValue(rawStatus).map { $0 >= 3 } ?? false)
+                || finalStatusStrings.contains(statusText.lowercased())
+            if !isFinalStatus {
+                return (statusText, message ?? "Volcengine realtime request failed.")
+            }
         }
 
         if let message,
-           payload.keys.contains(where: { ["error", "error_message", "error_msg"].contains($0) })
+           payload.keys.contains(where: { explicitErrorKeys.contains($0) })
         {
-            return (code ?? "error", message)
+            return (explicitCode ?? "error", message)
         }
 
         return nil
@@ -499,16 +526,20 @@ enum VolcengineRealtimeProtocol {
         }
     }
 
-    private static func makeHeader(
+    private static func appendHeader(
+        to data: inout Data,
         messageType: MessageType,
         flags: UInt8,
         serialization: SerializationMethod,
         compression: CompressionType
-    ) -> Data {
+    ) {
         let b0 = (protocolVersion << 4) | headerWords
         let b1 = (messageType.rawValue << 4) | (flags & 0x0F)
         let b2 = (serialization.rawValue << 4) | (compression.rawValue & 0x0F)
-        return Data([b0, b1, b2, 0x00])
+        let headerBytes: (UInt8, UInt8, UInt8, UInt8) = (b0, b1, b2, 0x00)
+        withUnsafeBytes(of: headerBytes) { raw in
+            data.append(contentsOf: raw)
+        }
     }
 
     private static func intValue(_ value: Any?) -> Int? {
@@ -562,7 +593,7 @@ enum VolcengineRealtimeProtocol {
         return nil
     }
 
-    private static func int32Value(in bytes: [UInt8], offset: Int) -> Int32? {
+    private static func int32Value(in bytes: UnsafeBufferPointer<UInt8>, offset: Int) -> Int32? {
         guard bytes.count >= offset + 4 else { return nil }
         let value = UInt32(bytes[offset]) << 24
             | UInt32(bytes[offset + 1]) << 16
@@ -571,7 +602,7 @@ enum VolcengineRealtimeProtocol {
         return Int32(bitPattern: value)
     }
 
-    private static func uint32Value(in bytes: [UInt8], offset: Int) -> UInt32? {
+    private static func uint32Value(in bytes: UnsafeBufferPointer<UInt8>, offset: Int) -> UInt32? {
         guard bytes.count >= offset + 4 else { return nil }
         return UInt32(bytes[offset]) << 24
             | UInt32(bytes[offset + 1]) << 16
@@ -579,13 +610,13 @@ enum VolcengineRealtimeProtocol {
             | UInt32(bytes[offset + 3])
     }
 
-    private static func uint32Data(_ value: UInt32) -> Data {
+    private static func appendBigEndianUInt32(_ value: UInt32, to data: inout Data) {
         var bigEndian = value.bigEndian
-        return Data(bytes: &bigEndian, count: MemoryLayout<UInt32>.size)
+        withUnsafeBytes(of: &bigEndian) { data.append(contentsOf: $0) }
     }
 
-    private static func int32Data(_ value: Int32) -> Data {
+    private static func appendBigEndianInt32(_ value: Int32, to data: inout Data) {
         var bigEndian = value.bigEndian
-        return Data(bytes: &bigEndian, count: MemoryLayout<Int32>.size)
+        withUnsafeBytes(of: &bigEndian) { data.append(contentsOf: $0) }
     }
 }

@@ -68,6 +68,9 @@ actor PostInjectionLearningCoordinator {
         var observedTexts: [String]
         var pendingSuggestion: DictionarySuggestion?
         var pendingSince: Date?
+        var lastRawValue: String?
+        var lastEvaluatedText: String?
+        var lastEvaluatedReferenceText: String?
         var emittedSuggestionKeys: Set<SuggestionKey>
     }
 
@@ -144,13 +147,67 @@ actor PostInjectionLearningCoordinator {
             return nil
         }
 
-        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Fast path: raw value and reference unchanged since last poll (skips trimming & observedTexts checks).
+        if rawValue == state.lastRawValue && state.lastEvaluatedReferenceText == state.referenceText {
+            if let pending = state.pendingSuggestion,
+               let pendingSince = state.pendingSince,
+               let evaluatedText = state.lastEvaluatedText,
+               now.timeIntervalSince(pendingSince) >= configuration.stabilizationInterval {
+                let emitted = pending.withCapturedAt(now)
+                state.referenceText = evaluatedText
+                state.emittedSuggestionKeys.insert(SuggestionKey(emitted))
+                state.pendingSuggestion = nil
+                state.pendingSince = nil
+                state.lastEvaluatedReferenceText = evaluatedText
+                activeState = state
+                return emitted
+            }
+            activeState = state
+            return nil
+        }
+
+        let value = DictionaryNormalization.trimmed(rawValue)
         guard !value.isEmpty else {
             activeState = nil
             return nil
         }
+        state.lastRawValue = rawValue
 
-        recordObservedText(value, in: &state)
+        recordTrimmedObservedText(value, in: &state)
+
+        // Unchanged from reference text: nothing to extract.
+        if value == state.referenceText {
+            state.pendingSuggestion = nil
+            state.pendingSince = nil
+            state.lastEvaluatedText = value
+            state.lastEvaluatedReferenceText = state.referenceText
+            activeState = state
+            return nil
+        }
+
+        // Same text as previous poll against the same reference: reuse cached pending suggestion
+        // without re-running expensive suggestion extraction on every 600ms poll tick.
+        if state.lastEvaluatedText == value && state.lastEvaluatedReferenceText == state.referenceText {
+            if let pending = state.pendingSuggestion,
+               let pendingSince = state.pendingSince,
+               now.timeIntervalSince(pendingSince) >= configuration.stabilizationInterval {
+                let emitted = pending.withCapturedAt(now)
+                state.referenceText = value
+                state.emittedSuggestionKeys.insert(SuggestionKey(emitted))
+                state.pendingSuggestion = nil
+                state.pendingSince = nil
+                state.lastEvaluatedText = value
+                state.lastEvaluatedReferenceText = value
+                activeState = state
+                return emitted
+            }
+
+            activeState = state
+            return nil
+        }
+
+        state.lastEvaluatedText = value
+        state.lastEvaluatedReferenceText = state.referenceText
 
         guard let suggestion = extractor.extractSuggestion(
             injectedText: state.referenceText,
@@ -173,6 +230,7 @@ actor PostInjectionLearningCoordinator {
                 state.emittedSuggestionKeys.insert(SuggestionKey(suggestion))
                 state.pendingSuggestion = nil
                 state.pendingSince = nil
+                state.lastEvaluatedReferenceText = value
                 activeState = state
                 return suggestion
             }
@@ -206,10 +264,11 @@ actor PostInjectionLearningCoordinator {
 
         if let snapshot,
            snapshot.inspection == .editable,
-           let finalText = snapshot.textValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !finalText.isEmpty
-        {
-            recordObservedText(finalText, in: &state)
+           let rawFinalText = snapshot.textValue {
+            let finalText = DictionaryNormalization.trimmed(rawFinalText)
+            if !finalText.isEmpty {
+                recordTrimmedObservedText(finalText, in: &state)
+            }
         }
 
         var suggestions: [DictionarySuggestion] = []
@@ -252,7 +311,14 @@ actor PostInjectionLearningCoordinator {
         _ value: String,
         in state: inout ActiveState
     ) {
-        let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedValue = DictionaryNormalization.trimmed(value)
+        recordTrimmedObservedText(trimmedValue, in: &state)
+    }
+
+    private func recordTrimmedObservedText(
+        _ trimmedValue: String,
+        in state: inout ActiveState
+    ) {
         guard !trimmedValue.isEmpty else { return }
         guard state.observedTexts.last != trimmedValue else { return }
         state.observedTexts.append(trimmedValue)

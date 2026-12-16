@@ -49,9 +49,12 @@ private final class ResultReviewPanelWindow: NSPanel {
 }
 
 final class ResultReviewPanelController: NSWindowController {
+    private static let transitionTimingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+
     private let clipboardWriter: ClipboardWriting
     private let contentController = ResultReviewPanelContentViewController()
-    private var localKeyMonitor: Any?
+    private var presentationGeneration: UInt64 = 0
+    nonisolated(unsafe) private var localKeyMonitor: Any?
 
     var onInsertRequested: ((String) -> Void)?
     var onCopyRequested: ((String) -> Void)?
@@ -69,7 +72,7 @@ final class ResultReviewPanelController: NSWindowController {
             contentRect: initialFrame,
             styleMask: [.borderless],
             backing: .buffered,
-            defer: false
+            defer: true
         )
 
         panel.isFloatingPanel = true
@@ -123,6 +126,12 @@ final class ResultReviewPanelController: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+        }
+    }
+
     var titleText: String {
         contentController.titleText
     }
@@ -148,10 +157,11 @@ final class ResultReviewPanelController: NSWindowController {
     }
 
     func show(payload: ResultReviewPanelPayload) {
+        presentationGeneration &+= 1
+        let expectedGeneration = presentationGeneration
         contentController.loadViewIfNeeded()
         contentController.setPayload(payload)
         applyCurrentFrame(animated: window?.isVisible == true)
-        installKeyMonitorIfNeeded()
 
         guard let panel = window else { return }
         if RuntimeEnvironment.isRunningTests {
@@ -159,8 +169,10 @@ final class ResultReviewPanelController: NSWindowController {
             panel.alphaValue = 1
             return
         }
+        installKeyMonitorIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
         if panel.isVisible {
+            panel.alphaValue = 1
             panel.makeKeyAndOrderFront(nil)
             return
         }
@@ -170,18 +182,25 @@ final class ResultReviewPanelController: NSWindowController {
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+            context.timingFunction = Self.transitionTimingFunction
             panel.animator().alphaValue = 1
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.presentationGeneration == expectedGeneration else { return }
+                panel.alphaValue = 1
+            }
         }
     }
 
     func hide() {
+        presentationGeneration &+= 1
         removeKeyMonitor()
         guard let panel = window, panel.isVisible else {
             return
         }
 
         panel.orderOut(nil)
+        panel.alphaValue = 1
     }
 
     func performInsert() {
@@ -224,7 +243,7 @@ final class ResultReviewPanelController: NSWindowController {
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+            context.timingFunction = Self.transitionTimingFunction
             panel.animator().setFrame(targetFrame, display: true)
         }
     }

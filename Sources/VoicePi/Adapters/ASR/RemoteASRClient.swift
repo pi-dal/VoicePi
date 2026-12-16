@@ -33,9 +33,23 @@ enum RemoteASRClientError: LocalizedError, Equatable {
 }
 
 final class RemoteASRClient {
+    private static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 180
+        return URLSession(configuration: config)
+    }()
+
+    private static let jsonDecoder = JSONDecoder()
+    private static let errorMessageKeys: Set<String> = ["message", "msg", "error_message"]
+    private static let candidateTextKeys: Set<String> = ["text", "transcript", "transcription"]
+
     private let session: URLSession
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = RemoteASRClient.defaultSession) {
         self.session = session
     }
 
@@ -57,15 +71,16 @@ final class RemoteASRClient {
             throw RemoteASRClientError.invalidBaseURL
         }
 
-        let audioData: Data
-        do {
-            audioData = try Data(contentsOf: audioFileURL)
-        } catch {
-            throw RemoteASRClientError.invalidAudioFile
-        }
-
         let endpoints = Self.transcriptionsEndpoints(from: baseURL, backend: backend)
         let boundary = "VoicePiBoundary-\(UUID().uuidString)"
+        // Scope audioData inside helper so raw audio buffer is released before awaiting the 120s network upload.
+        let multipartBody = try Self.makeMultipartBody(
+            boundary: boundary,
+            audioFileURL: audioFileURL,
+            model: configuration.trimmedModel,
+            languageCode: language.remoteASRLanguageCode,
+            prompt: configuration.effectivePrompt(for: backend)
+        )
         var lastStatusCode: Int?
         var lastErrorMessage: String?
 
@@ -75,15 +90,7 @@ final class RemoteASRClient {
             request.timeoutInterval = 120
             request.setValue("Bearer \(configuration.trimmedAPIKey)", forHTTPHeaderField: "Authorization")
             request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-
-            request.httpBody = try Self.makeMultipartBody(
-                boundary: boundary,
-                fileData: audioData,
-                fileURL: audioFileURL,
-                model: configuration.trimmedModel,
-                languageCode: language.remoteASRLanguageCode,
-                prompt: configuration.effectivePrompt(for: backend)
-            )
+            request.httpBody = multipartBody
 
             let (data, response) = try await session.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
@@ -185,7 +192,7 @@ final class RemoteASRClient {
     }
 
     static func transcriptionsEndpoint(from baseURL: URL, backend: ASRBackend) -> URL {
-        transcriptionsEndpoints(from: baseURL, backend: backend).first!
+        transcriptionsEndpoints(from: baseURL, backend: backend).first ?? baseURL
     }
 
     static func transcriptionsEndpoints(from baseURL: URL, backend: ASRBackend) -> [URL] {
@@ -193,11 +200,11 @@ final class RemoteASRClient {
 
         switch backend {
         case .appleSpeech, .remoteOpenAICompatible:
-            return [openAICompatibleEndpoint(from: value)]
+            return [openAICompatibleEndpoint(from: value, fallback: baseURL)]
         case .remoteAliyunASR:
-            return aliyunEndpoints(from: value)
+            return aliyunEndpoints(from: value, fallback: baseURL)
         case .remoteVolcengineASR:
-            return [volcengineEndpoint(from: value)]
+            return [volcengineEndpoint(from: value, fallback: baseURL)]
         }
     }
 
@@ -205,31 +212,34 @@ final class RemoteASRClient {
         baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    private static func openAICompatibleEndpoint(from value: String) -> URL {
+    private static func openAICompatibleEndpoint(from value: String, fallback: URL) -> URL {
         if value.hasSuffix("/v1/audio/transcriptions") || value.hasSuffix("/audio/transcriptions") {
-            return URL(string: value)!
+            return URL(string: value) ?? fallback
         }
 
         if value.hasSuffix("/v1") {
-            return URL(string: value + "/audio/transcriptions")!
+            return URL(string: value + "/audio/transcriptions") ?? fallback
         }
 
-        return URL(string: value + "/v1/audio/transcriptions")!
+        return URL(string: value + "/v1/audio/transcriptions") ?? fallback
     }
 
-    private static func aliyunEndpoint(from value: String) -> URL {
-        let normalizedSchemeValue = value.replacingOccurrences(
-            of: #"^wss?://"#,
-            with: "https://",
-            options: .regularExpression
-        )
+    private static func aliyunEndpoint(from value: String, fallback: URL) -> URL {
+        let normalizedSchemeValue: String
+        if value.hasPrefix("wss://") {
+            normalizedSchemeValue = "https://" + value.dropFirst(6)
+        } else if value.hasPrefix("ws://") {
+            normalizedSchemeValue = "https://" + value.dropFirst(5)
+        } else {
+            normalizedSchemeValue = value
+        }
 
         if normalizedSchemeValue.contains("/api-ws/v1/inference") {
             let compatibleModeBase = normalizedSchemeValue.replacingOccurrences(
                 of: "/api-ws/v1/inference",
                 with: "/compatible-mode/v1"
             )
-            return aliyunEndpoint(from: compatibleModeBase)
+            return aliyunEndpoint(from: compatibleModeBase, fallback: fallback)
         }
 
         if
@@ -237,30 +247,30 @@ final class RemoteASRClient {
             normalizedSchemeValue.hasSuffix("/api/v1/services/audio/asr/transcription") ||
             normalizedSchemeValue.hasSuffix("/v1/audio/transcriptions")
         {
-            return URL(string: normalizedSchemeValue)!
+            return URL(string: normalizedSchemeValue) ?? fallback
         }
 
         if normalizedSchemeValue.hasSuffix("/compatible-mode/v1") {
-            return URL(string: normalizedSchemeValue + "/audio/transcriptions")!
+            return URL(string: normalizedSchemeValue + "/audio/transcriptions") ?? fallback
         }
 
         if normalizedSchemeValue.hasSuffix("/api/v1/services/audio/asr") {
-            return URL(string: normalizedSchemeValue + "/transcription")!
+            return URL(string: normalizedSchemeValue + "/transcription") ?? fallback
         }
 
         if normalizedSchemeValue.hasSuffix("/api/v1") {
-            return URL(string: normalizedSchemeValue + "/services/audio/asr/transcription")!
+            return URL(string: normalizedSchemeValue + "/services/audio/asr/transcription") ?? fallback
         }
 
         if normalizedSchemeValue.hasSuffix("/v1") {
-            return URL(string: normalizedSchemeValue + "/audio/transcriptions")!
+            return URL(string: normalizedSchemeValue + "/audio/transcriptions") ?? fallback
         }
 
-        return URL(string: normalizedSchemeValue + "/compatible-mode/v1/audio/transcriptions")!
+        return URL(string: normalizedSchemeValue + "/compatible-mode/v1/audio/transcriptions") ?? fallback
     }
 
-    private static func aliyunEndpoints(from value: String) -> [URL] {
-        let primary = aliyunEndpoint(from: value)
+    private static func aliyunEndpoints(from value: String, fallback: URL) -> [URL] {
+        let primary = aliyunEndpoint(from: value, fallback: fallback)
         var endpoints: [URL] = [primary]
         var seen = Set([primary.absoluteString])
 
@@ -307,16 +317,29 @@ final class RemoteASRClient {
         return "\(scheme)://\(host)"
     }
 
-    private static func volcengineEndpoint(from value: String) -> URL {
-        if value.hasSuffix("/api/v3/audio/transcriptions") || value.hasSuffix("/audio/transcriptions") {
-            return URL(string: value)!
+    private static func volcengineEndpoint(from value: String, fallback: URL) -> URL {
+        var normalized = value
+        if normalized.lowercased().hasPrefix("wss://") {
+            normalized = "https://" + normalized.dropFirst(6)
+        } else if normalized.lowercased().hasPrefix("ws://") {
+            normalized = "http://" + normalized.dropFirst(5)
         }
 
-        if value.hasSuffix("/api/v3") {
-            return URL(string: value + "/audio/transcriptions")!
+        if let saucRange = normalized.range(of: "/api/v3/sauc/", options: [.caseInsensitive]) {
+            normalized = String(normalized[..<saucRange.lowerBound]) + "/api/v3"
+        } else if normalized.lowercased().hasSuffix("/api/v3/sauc") {
+            normalized = String(normalized.dropLast(5))
         }
 
-        return URL(string: value + "/api/v3/audio/transcriptions")!
+        if normalized.hasSuffix("/api/v3/audio/transcriptions") || normalized.hasSuffix("/audio/transcriptions") {
+            return URL(string: normalized) ?? fallback
+        }
+
+        if normalized.hasSuffix("/api/v3") {
+            return URL(string: normalized + "/audio/transcriptions") ?? fallback
+        }
+
+        return URL(string: normalized + "/api/v3/audio/transcriptions") ?? fallback
     }
 
     private static func acceptedProbeStatusCodes(for backend: ASRBackend) -> Set<Int> {
@@ -393,10 +416,11 @@ final class RemoteASRClient {
         prompt: String
     ) throws -> Data {
         var body = Data()
+        body.reserveCapacity(fileData.count + prompt.utf8.count + model.utf8.count + 512)
         let lineBreak = "\r\n"
 
         func append(_ string: String) {
-            body.append(Data(string.utf8))
+            body.append(contentsOf: string.utf8)
         }
 
         append("--\(boundary)\(lineBreak)")
@@ -430,14 +454,31 @@ final class RemoteASRClient {
         return body
     }
 
-    static func parseTranscriptionResponse(_ data: Data) throws -> String {
-        if let verbose = try? JSONDecoder().decode(RemoteASRVerboseResponse.self, from: data) {
-            let text = verbose.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { throw RemoteASRClientError.emptyTranscription }
-            return text
+    private static func makeMultipartBody(
+        boundary: String,
+        audioFileURL: URL,
+        model: String,
+        languageCode: String,
+        prompt: String
+    ) throws -> Data {
+        let audioData: Data
+        do {
+            audioData = try Data(contentsOf: audioFileURL)
+        } catch {
+            throw RemoteASRClientError.invalidAudioFile
         }
+        return try makeMultipartBody(
+            boundary: boundary,
+            fileData: audioData,
+            fileURL: audioFileURL,
+            model: model,
+            languageCode: languageCode,
+            prompt: prompt
+        )
+    }
 
-        if let simple = try? JSONDecoder().decode(RemoteASRTextResponse.self, from: data) {
+    static func parseTranscriptionResponse(_ data: Data) throws -> String {
+        if let simple = try? jsonDecoder.decode(RemoteASRTextResponse.self, from: data) {
             let text = simple.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw RemoteASRClientError.emptyTranscription }
             return text
@@ -461,7 +502,7 @@ final class RemoteASRClient {
     }
 
     private static func parseAPIErrorMessage(from data: Data) -> String? {
-        if let envelope = try? JSONDecoder().decode(RemoteASRErrorEnvelope.self, from: data) {
+        if let envelope = try? jsonDecoder.decode(RemoteASRErrorEnvelope.self, from: data) {
             if
                 let errorMessage = envelope.error?.message?.trimmingCharacters(in: .whitespacesAndNewlines),
                 !errorMessage.isEmpty
@@ -478,14 +519,14 @@ final class RemoteASRClient {
 
         return extractStringValue(
             from: (try? JSONSerialization.jsonObject(with: data)) as Any,
-            keys: ["message", "msg", "error_message"]
+            keys: errorMessageKeys
         )
     }
 
     private static func extractCandidateText(from data: Data) -> String? {
         extractStringValue(
             from: (try? JSONSerialization.jsonObject(with: data)) as Any,
-            keys: ["text", "transcript", "transcription"]
+            keys: candidateTextKeys
         )
     }
 
@@ -544,10 +585,6 @@ final class RemoteASRClient {
 }
 
 private struct RemoteASRTextResponse: Decodable {
-    let text: String
-}
-
-private struct RemoteASRVerboseResponse: Decodable {
     let text: String
 }
 

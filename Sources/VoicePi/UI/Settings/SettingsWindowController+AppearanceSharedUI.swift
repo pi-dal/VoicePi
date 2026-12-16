@@ -85,8 +85,9 @@ extension SettingsWindowController {
     }
 
     func refreshNavigationAppearance() {
+        let selectedNavigationSection = navigationSection(for: currentSection)
         for (candidate, button) in sectionButtons {
-            (button as? StyledSettingsButton)?.applyAppearance(isSelected: candidate == currentSection)
+            (button as? StyledSettingsButton)?.applyAppearance(isSelected: candidate == selectedNavigationSection)
         }
     }
 
@@ -301,32 +302,6 @@ extension SettingsWindowController {
         return row
     }
 
-    func makeShortcutPreferenceCard(
-        title: String,
-        control: NSView,
-        hintLabel: NSTextField
-    ) -> NSView {
-        let card = makeCardView()
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.alignment = .left
-
-        control.translatesAutoresizingMaskIntoConstraints = false
-        hintLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let stack = NSStackView(views: [titleLabel, control, hintLabel])
-        stack.orientation = .vertical
-        stack.spacing = SettingsLayoutMetrics.compactShortcutCardSpacing
-        stack.alignment = .leading
-
-        pinCardContent(
-            stack,
-            into: card,
-            verticalPadding: SettingsLayoutMetrics.compactCardPaddingVertical
-        )
-        return card
-    }
-
     func configurePromptWorkspaceControls() {
         do {
             promptLibrary = try PromptLibrary.loadBundled()
@@ -387,7 +362,9 @@ extension SettingsWindowController {
         reloadPromptPopupItems()
         selectPromptWorkspaceItem(in: activePromptPopup, for: promptWorkspaceDraft.activeSelection)
         promptStrictModeSwitch.state = promptWorkspaceDraft.strictModeEnabled ? .on : .off
-        promptEditorDraft = nil
+        if !isPromptEditorSheetPresented {
+            promptEditorDraft = nil
+        }
         updatePromptEditorState()
     }
 

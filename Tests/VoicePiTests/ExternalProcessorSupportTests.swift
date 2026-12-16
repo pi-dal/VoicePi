@@ -124,4 +124,11 @@ struct ExternalProcessorSupportTests {
             )
         )
     }
+
+    @Test
+    func externalProcessorOutputSanitizerFastPathPreservesCleanUTF8AndStripsControls() {
+        #expect(ExternalProcessorOutputSanitizer.sanitize("  Clean\tline\n中文测试  ") == "Clean\tline\n中文测试")
+        #expect(ExternalProcessorOutputSanitizer.sanitize("a\r\nb\rc\u{0000}\u{007F}d") == "a\nb\ncd")
+        #expect(ExternalProcessorOutputSanitizer.sanitize("   ") == "")
+    }
 }

@@ -3,10 +3,15 @@ import Foundation
 
 @MainActor
 final class ASRBackendModeChoiceView: NSControl {
+    private static let darkHoverBackground = NSColor.white.withAlphaComponent(0.060)
+    private static let lightHoverBackground = NSColor.black.withAlphaComponent(0.035)
+    private static let darkDescriptionText = NSColor(calibratedWhite: 1, alpha: 0.70)
+
     let mode: ASRBackendMode
 
     var isSelectedChoice = false {
         didSet {
+            guard oldValue != isSelectedChoice else { return }
             syncTheme()
         }
     }
@@ -60,12 +65,14 @@ final class ASRBackendModeChoiceView: NSControl {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
+        guard !isHovered else { return }
         isHovered = true
         syncTheme()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        guard isHovered else { return }
         isHovered = false
         syncTheme()
     }
@@ -153,9 +160,7 @@ final class ASRBackendModeChoiceView: NSControl {
             backgroundColor = palette.accent.withAlphaComponent(darkMode ? 0.13 : 0.10)
             borderColor = palette.accent
         } else if isHovered {
-            backgroundColor = darkMode
-                ? NSColor.white.withAlphaComponent(0.060)
-                : NSColor.black.withAlphaComponent(0.035)
+            backgroundColor = darkMode ? Self.darkHoverBackground : Self.lightHoverBackground
             borderColor = palette.accent.withAlphaComponent(darkMode ? 0.30 : 0.18)
         } else {
             backgroundColor = baseChrome.background
@@ -173,13 +178,60 @@ final class ASRBackendModeChoiceView: NSControl {
 
         iconContainer.layer?.backgroundColor = palette.accent.withAlphaComponent(darkMode ? 0.16 : 0.10).cgColor
         titleLabel.textColor = isSelectedChoice ? palette.titleText : .labelColor
-        descriptionLabel.textColor = darkMode
-            ? NSColor(calibratedWhite: 1, alpha: 0.70)
-            : .secondaryLabelColor
+        descriptionLabel.textColor = darkMode ? Self.darkDescriptionText : .secondaryLabelColor
         badgeLabel.textColor = isSelectedChoice ? palette.accent : palette.subtitleText
         iconView.contentTintColor = isSelectedChoice ? palette.accent : palette.subtitleText
         checkmarkView.isHidden = !isSelectedChoice
         checkmarkView.contentTintColor = palette.accent
+    }
+}
+
+private enum SubviewTabContainerSupport {
+    private static let darkBackground = NSColor(
+        calibratedRed: 0x17 / 255.0,
+        green: 0x1B / 255.0,
+        blue: 0x1D / 255.0,
+        alpha: 0.98
+    )
+    private static let darkBorder = NSColor(calibratedWhite: 1, alpha: 0.06)
+
+    @MainActor
+    static func installTwoTabLayout(
+        in container: NSView,
+        leadingButton: LibrarySubviewTabButton,
+        trailingButton: LibrarySubviewTabButton
+    ) {
+        let stack = NSStackView(views: [leadingButton, trailingButton])
+        stack.orientation = .horizontal
+        stack.spacing = 0
+        stack.alignment = .centerY
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: container.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            leadingButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 112),
+            trailingButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 124),
+            container.heightAnchor.constraint(equalToConstant: 42)
+        ])
+    }
+
+    @MainActor
+    static func syncContainerTheme(for view: NSView) {
+        if SettingsWindowTheme.isDark(view.effectiveAppearance) {
+            view.layer?.backgroundColor = darkBackground.cgColor
+            view.layer?.borderColor = darkBorder.cgColor
+        } else {
+            let chrome = SettingsWindowTheme.surfaceChrome(for: view.effectiveAppearance, style: .pill)
+            view.layer?.backgroundColor = chrome.background.cgColor
+            view.layer?.borderColor = chrome.border.cgColor
+        }
+        view.layer?.borderWidth = 1
+        view.layer?.cornerRadius = 8
     }
 }
 
@@ -198,6 +250,7 @@ final class LibrarySubviewTabControl: NSView {
 
     var selectedSection: SettingsSection {
         didSet {
+            guard oldValue != selectedSection else { return }
             applySelectionState()
         }
     }
@@ -218,26 +271,14 @@ final class LibrarySubviewTabControl: NSView {
         dictionaryButton.target = target
         dictionaryButton.action = dictionaryAction
 
-        let stack = NSStackView(views: [historyButton, dictionaryButton])
-        stack.orientation = .horizontal
-        stack.spacing = 0
-        stack.alignment = .centerY
-        stack.distribution = .fillEqually
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            historyButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 112),
-            dictionaryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 124),
-            heightAnchor.constraint(equalToConstant: 42)
-        ])
+        SubviewTabContainerSupport.installTwoTabLayout(
+            in: self,
+            leadingButton: historyButton,
+            trailingButton: dictionaryButton
+        )
 
         applySelectionState()
-        syncTheme()
+        SubviewTabContainerSupport.syncContainerTheme(for: self)
     }
 
     @available(*, unavailable)
@@ -247,32 +288,13 @@ final class LibrarySubviewTabControl: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        syncTheme()
+        SubviewTabContainerSupport.syncContainerTheme(for: self)
         applySelectionState()
     }
 
     private func applySelectionState() {
         historyButton.isSegmentSelected = selectedSection == .history
         dictionaryButton.isSegmentSelected = selectedSection == .dictionary
-    }
-
-    private func syncTheme() {
-        let darkMode = SettingsWindowTheme.isDark(effectiveAppearance)
-        if darkMode {
-            layer?.backgroundColor = NSColor(
-                calibratedRed: 0x17 / 255.0,
-                green: 0x1B / 255.0,
-                blue: 0x1D / 255.0,
-                alpha: 0.98
-            ).cgColor
-            layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.06).cgColor
-        } else {
-            let chrome = SettingsWindowTheme.surfaceChrome(for: effectiveAppearance, style: .pill)
-            layer?.backgroundColor = chrome.background.cgColor
-            layer?.borderColor = chrome.border.cgColor
-        }
-        layer?.borderWidth = 1
-        layer?.cornerRadius = 8
     }
 }
 
@@ -291,6 +313,7 @@ final class ProviderSubviewTabControl: NSView {
 
     var selectedSubview: ProviderSubview {
         didSet {
+            guard oldValue != selectedSubview else { return }
             applySelectionState()
         }
     }
@@ -311,26 +334,14 @@ final class ProviderSubviewTabControl: NSView {
         llmButton.target = target
         llmButton.action = llmAction
 
-        let stack = NSStackView(views: [asrButton, llmButton])
-        stack.orientation = .horizontal
-        stack.spacing = 0
-        stack.alignment = .centerY
-        stack.distribution = .fillEqually
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            asrButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 112),
-            llmButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 124),
-            heightAnchor.constraint(equalToConstant: 42)
-        ])
+        SubviewTabContainerSupport.installTwoTabLayout(
+            in: self,
+            leadingButton: asrButton,
+            trailingButton: llmButton
+        )
 
         applySelectionState()
-        syncTheme()
+        SubviewTabContainerSupport.syncContainerTheme(for: self)
     }
 
     @available(*, unavailable)
@@ -340,7 +351,7 @@ final class ProviderSubviewTabControl: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        syncTheme()
+        SubviewTabContainerSupport.syncContainerTheme(for: self)
         applySelectionState()
     }
 
@@ -348,35 +359,19 @@ final class ProviderSubviewTabControl: NSView {
         asrButton.isSegmentSelected = selectedSubview == .asr
         llmButton.isSegmentSelected = selectedSubview == .llm
     }
-
-    private func syncTheme() {
-        let darkMode = SettingsWindowTheme.isDark(effectiveAppearance)
-        if darkMode {
-            layer?.backgroundColor = NSColor(
-                calibratedRed: 0x17 / 255.0,
-                green: 0x1B / 255.0,
-                blue: 0x1D / 255.0,
-                alpha: 0.98
-            ).cgColor
-            layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.06).cgColor
-        } else {
-            let chrome = SettingsWindowTheme.surfaceChrome(for: effectiveAppearance, style: .pill)
-            layer?.backgroundColor = chrome.background.cgColor
-            layer?.borderColor = chrome.border.cgColor
-        }
-        layer?.borderWidth = 1
-        layer?.cornerRadius = 8
-    }
 }
 
 @MainActor
 final class LibrarySubviewTabButton: NSButton {
+    private static let darkUnselectedText = NSColor(calibratedWhite: 0.82, alpha: 1)
+
     let titleLabel = NSTextField(labelWithString: "")
     let indicatorView = NSView()
     private let displayTitle: String
 
     var isSegmentSelected = false {
         didSet {
+            guard oldValue != isSegmentSelected else { return }
             updateAppearance()
         }
     }
@@ -440,7 +435,7 @@ final class LibrarySubviewTabButton: NSButton {
         let isDarkTheme = SettingsWindowTheme.isDark(effectiveAppearance)
         let textColor = isSegmentSelected
             ? palette.accent
-            : (isDarkTheme ? NSColor(calibratedWhite: 0.82, alpha: 1) : palette.titleText)
+            : (isDarkTheme ? Self.darkUnselectedText : palette.titleText)
         titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         titleLabel.textColor = textColor
         indicatorView.isHidden = !isSegmentSelected

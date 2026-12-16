@@ -12,19 +12,23 @@ enum VoicePiConfigWatcherError: LocalizedError {
     }
 }
 
-final class VoicePiConfigWatcher {
-    private struct WatchedSource {
-        let source: DispatchSourceFileSystemObject
-    }
+final class VoicePiConfigWatcher: @unchecked Sendable {
+    private static let reopenRetryLimit = 10
+    private static let reopenInitialRetryDelay: TimeInterval = 0.03
+    private static let reopenMaxRetryDelay: TimeInterval = 0.5
 
     private let urls: [URL]
     private let debounceInterval: TimeInterval
     private let queue: DispatchQueue
+    private let queueKey = DispatchSpecificKey<UInt8>()
     private let fileManager: FileManager
     private let onChange: @Sendable () -> Void
 
-    private var sources: [WatchedSource] = []
+    private var sources: [Int: DispatchSourceFileSystemObject] = [:]
     private var pendingDebounceWorkItem: DispatchWorkItem?
+    private var pendingReopenWorkItems: [Int: DispatchWorkItem] = [:]
+    private var suppressedUntil: DispatchTime?
+    private var isActive = false
 
     init(
         urls: [URL],
@@ -38,6 +42,7 @@ final class VoicePiConfigWatcher {
         self.queue = queue
         self.fileManager = fileManager
         self.onChange = onChange
+        self.queue.setSpecific(key: queueKey, value: 1)
     }
 
     convenience init(
@@ -65,51 +70,35 @@ final class VoicePiConfigWatcher {
     }
 
     func start() throws {
-        pendingDebounceWorkItem?.cancel()
-        pendingDebounceWorkItem = nil
-        try rebuildSources()
+        try performOnQueueSync {
+            cancelPendingWorkLocked()
+            isActive = true
+            try rebuildSourcesLocked(createMissingEntries: true)
+        }
     }
 
     func stop() {
-        pendingDebounceWorkItem?.cancel()
-        pendingDebounceWorkItem = nil
-
-        clearSources()
-    }
-
-    private func clearSources() {
-        for watched in sources {
-            watched.source.cancel()
+        performOnQueueSync {
+            isActive = false
+            cancelPendingWorkLocked()
+            clearSourcesLocked()
         }
-        sources.removeAll()
     }
 
-    private func rebuildSources() throws {
-        clearSources()
-
-        for url in urls {
-            try ensureFileExists(at: url)
-            let descriptor = open(url.path, O_EVTONLY)
-            guard descriptor >= 0 else {
-                throw VoicePiConfigWatcherError.openFailed(url)
+    func suppressEvents(for duration: TimeInterval = 0.45) {
+        let clampedDuration = max(0, duration)
+        queue.async { [weak self] in
+            guard let self else { return }
+            let target = DispatchTime.now() + clampedDuration
+            if let existing = self.suppressedUntil {
+                if target > existing {
+                    self.suppressedUntil = target
+                }
+            } else {
+                self.suppressedUntil = target
             }
-
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: descriptor,
-                eventMask: [.write, .extend, .rename, .delete, .attrib],
-                queue: queue
-            )
-
-            source.setEventHandler { [weak self] in
-                self?.handleFileSystemEvent()
-            }
-
-            source.setCancelHandler {
-                close(descriptor)
-            }
-
-            source.resume()
-            sources.append(.init(source: source))
+            self.pendingDebounceWorkItem?.cancel()
+            self.pendingDebounceWorkItem = nil
         }
     }
 
@@ -117,21 +106,120 @@ final class VoicePiConfigWatcher {
         stop()
     }
 
-    private func handleFileSystemEvent() {
-        scheduleDebouncedCallback()
-        try? rebuildSources()
+    private func performOnQueueSync<T>(_ work: () throws -> T) rethrows -> T {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            return try work()
+        }
+        return try queue.sync(execute: work)
     }
 
-    private func scheduleDebouncedCallback() {
+    private func cancelPendingWorkLocked() {
         pendingDebounceWorkItem?.cancel()
-        let item = DispatchWorkItem { [onChange] in
+        pendingDebounceWorkItem = nil
+        for item in pendingReopenWorkItems.values {
+            item.cancel()
+        }
+        pendingReopenWorkItems.removeAll()
+    }
+
+    private func clearSourcesLocked() {
+        for source in sources.values {
+            source.cancel()
+        }
+        sources.removeAll()
+    }
+
+    private func rebuildSourcesLocked(createMissingEntries: Bool) throws {
+        clearSourcesLocked()
+
+        for (index, url) in urls.enumerated() {
+            if createMissingEntries {
+                try ensureFileExistsOnStart(at: url)
+            }
+            try openSourceLocked(at: index, url: url)
+        }
+    }
+
+    private func openSourceLocked(at index: Int, url: URL) throws {
+        let descriptor = open(url.path, O_EVTONLY)
+        guard descriptor >= 0 else {
+            throw VoicePiConfigWatcherError.openFailed(url)
+        }
+
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor,
+            eventMask: [.write, .extend, .rename, .delete, .attrib, .revoke],
+            queue: queue
+        )
+
+        source.setEventHandler { [weak self, weak source] in
+            guard let self, let source else { return }
+            self.handleFileSystemEventLocked(index: index, flags: source.data)
+        }
+
+        source.setCancelHandler {
+            close(descriptor)
+        }
+
+        source.resume()
+        sources[index] = source
+    }
+
+    private func handleFileSystemEventLocked(
+        index: Int,
+        flags: DispatchSource.FileSystemEvent
+    ) {
+        guard isActive else { return }
+
+        // Only re-open the single affected file descriptor when the underlying vnode is replaced/unlinked.
+        // Never create or overwrite a missing file with empty data during an atomic replacement window.
+        if flags.contains(.delete) || flags.contains(.rename) || flags.contains(.revoke) {
+            reopenSingleSourceLocked(at: index, remainingRetries: Self.reopenRetryLimit, delay: Self.reopenInitialRetryDelay)
+        }
+
+        if let suppressedUntil, DispatchTime.now() < suppressedUntil {
+            return
+        }
+
+        scheduleDebouncedCallbackLocked()
+    }
+
+    private func reopenSingleSourceLocked(at index: Int, remainingRetries: Int, delay: TimeInterval) {
+        guard isActive, index < urls.count else { return }
+
+        pendingReopenWorkItems.removeValue(forKey: index)?.cancel()
+        if let existing = sources.removeValue(forKey: index) {
+            existing.cancel()
+        }
+
+        let url = urls[index]
+        if (try? openSourceLocked(at: index, url: url)) != nil {
+            return
+        }
+
+        guard remainingRetries > 0 else { return }
+        let nextDelay = min(Self.reopenMaxRetryDelay, delay * 2)
+        let retryItem = DispatchWorkItem { [weak self] in
+            self?.reopenSingleSourceLocked(at: index, remainingRetries: remainingRetries - 1, delay: nextDelay)
+        }
+        pendingReopenWorkItems[index] = retryItem
+        queue.asyncAfter(deadline: .now() + delay, execute: retryItem)
+    }
+
+    private func scheduleDebouncedCallbackLocked() {
+        pendingDebounceWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self, onChange] in
+            guard let self, self.isActive else { return }
+            if let suppressedUntil = self.suppressedUntil, DispatchTime.now() < suppressedUntil {
+                return
+            }
             onChange()
         }
         pendingDebounceWorkItem = item
         queue.asyncAfter(deadline: .now() + debounceInterval, execute: item)
     }
 
-    private func ensureFileExists(at url: URL) throws {
+    private func ensureFileExistsOnStart(at url: URL) throws {
         if url.hasDirectoryPath {
             try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
             return

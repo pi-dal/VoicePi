@@ -11,8 +11,7 @@ extension SettingsWindowController {
                 entries: model.externalProcessorEntries,
                 selectedEntryID: model.selectedExternalProcessorEntryID ?? model.externalProcessorEntries.first?.id
             )
-            if externalProcessorManagerState.selectedEntryID == nil {
-                externalProcessorManagerState.selectedEntryID = externalProcessorManagerState.entries.first?.id
+            if externalProcessorManagerState.selectedEntryID != model.selectedExternalProcessorEntryID {
                 model.setSelectedExternalProcessorEntryID(externalProcessorManagerState.selectedEntryID)
             }
 
@@ -76,6 +75,9 @@ extension SettingsWindowController {
         externalProcessorManagerNameFields = [:]
         externalProcessorManagerKindPopups = [:]
         externalProcessorManagerExecutablePathFields = [:]
+        externalProcessorManagerPermissionPopups = [:]
+        externalProcessorManagerModelFields = [:]
+        externalProcessorManagerWorkingDirectoryFields = [:]
         externalProcessorManagerEnabledSwitches = [:]
         externalProcessorManagerArgumentFields = [:]
 
@@ -115,6 +117,23 @@ extension SettingsWindowController {
                 updatedEntry.executablePath = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             }
 
+            if let popup = externalProcessorManagerPermissionPopups[entry.id] {
+                let index = max(0, popup.indexOfSelectedItem)
+                updatedEntry.acpPermissionPolicy = ACPPermissionPolicy.allCases[
+                    min(index, ACPPermissionPolicy.allCases.count - 1)
+                ]
+            }
+
+            if let field = externalProcessorManagerModelFields[entry.id] {
+                let trimmedModel = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                updatedEntry.acpModel = trimmedModel.isEmpty ? nil : trimmedModel
+            }
+
+            if let field = externalProcessorManagerWorkingDirectoryFields[entry.id] {
+                let trimmedDirectory = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                updatedEntry.acpWorkingDirectory = trimmedDirectory.isEmpty ? nil : trimmedDirectory
+            }
+
             if let toggle = externalProcessorManagerEnabledSwitches[entry.id] {
                 updatedEntry.isEnabled = toggle.state == .on
             }
@@ -137,11 +156,14 @@ extension SettingsWindowController {
     }
 
     func persistExternalProcessorManagerState() {
-        model.setExternalProcessorEntries(externalProcessorManagerState.entries)
-        model.setSelectedExternalProcessorEntryID(externalProcessorManagerState.selectedEntryID)
+        model.saveExternalProcessorState(
+            entries: externalProcessorManagerState.entries,
+            selectedEntryID: externalProcessorManagerState.selectedEntryID
+        )
         externalProcessorManagerFeedbackLabel?.stringValue = externalProcessorManagerFeedbackText()
         refreshHomeSection()
         refreshLLMSection()
+        refreshExternalProcessorsSection()
     }
 
     func makeExternalProcessorManagerSheetContent(sheet: PreviewSheetWindow) -> NSView {
@@ -149,8 +171,16 @@ extension SettingsWindowController {
         externalProcessorManagerNameFields = [:]
         externalProcessorManagerKindPopups = [:]
         externalProcessorManagerExecutablePathFields = [:]
+        externalProcessorManagerPermissionPopups = [:]
+        externalProcessorManagerModelFields = [:]
+        externalProcessorManagerWorkingDirectoryFields = [:]
         externalProcessorManagerEnabledSwitches = [:]
         externalProcessorManagerArgumentFields = [:]
+
+        let detectACPButton = makeSecondaryActionButton(
+            title: "Detect ACP",
+            action: #selector(detectACPAgentsInManager)
+        )
 
         let addProcessorButton = StyledSettingsButton(
             title: Self.externalProcessorManagerAddProcessorButtonTitle,
@@ -183,7 +213,11 @@ extension SettingsWindowController {
             externalProcessorManagerFeedbackLabel = nil
             externalProcessorManagerEntriesContainer = nil
 
-            let emptyStateCard = makeExternalProcessorManagerEmptyStateCard(addButton: addProcessorButton, doneButton: doneButton)
+            let emptyStateCard = makeExternalProcessorManagerEmptyStateCard(
+                detectButton: detectACPButton,
+                addButton: addProcessorButton,
+                doneButton: doneButton
+            )
             contentStack.addArrangedSubview(emptyStateCard)
             emptyStateCard.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
         } else {
@@ -223,7 +257,7 @@ extension SettingsWindowController {
             feedbackLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 360).isActive = true
 
             let selectionRow = makePreferenceRow(title: "Active Processor", control: selectedPopup)
-            let actionRow = makeButtonGroup([addProcessorButton, doneButton])
+            let actionRow = makeButtonGroup([detectACPButton, addProcessorButton, doneButton])
             let controlsRow = NSStackView(views: [selectionRow, actionRow])
             controlsRow.orientation = .horizontal
             controlsRow.alignment = .centerY
@@ -305,13 +339,17 @@ extension SettingsWindowController {
         return contentView
     }
 
-    func makeExternalProcessorManagerEmptyStateCard(addButton: NSButton, doneButton: NSButton) -> NSView {
+    func makeExternalProcessorManagerEmptyStateCard(
+        detectButton: NSButton,
+        addButton: NSButton,
+        doneButton: NSButton
+    ) -> NSView {
         let card = makeCardView()
         let stack = NSStackView(views: [
             makeSectionTitle("No processors yet"),
             makeBodyLabel(Self.externalProcessorManagerEmptyStateText),
-            makeBodyLabel("Add one now, then choose it as the active processor when you want VoicePi to hand transcript refinement to an external CLI."),
-            makeButtonGroup([addButton, doneButton])
+            makeBodyLabel("Add one now, or click Detect ACP to import installed local coding agents."),
+            makeButtonGroup([detectButton, addButton, doneButton])
         ])
         stack.orientation = .vertical
         stack.spacing = 8
@@ -326,7 +364,7 @@ extension SettingsWindowController {
     func makeExternalProcessorEntryCard(for entry: ExternalProcessorEntry) -> NSView {
         let card = makeCardView()
         card.translatesAutoresizingMaskIntoConstraints = false
-        card.heightAnchor.constraint(greaterThanOrEqualToConstant: 252).isActive = true
+        card.heightAnchor.constraint(greaterThanOrEqualToConstant: entry.kind == .acp ? 368 : 252).isActive = true
 
         let titleLabel = NSTextField(labelWithString: externalProcessorManagerDisplayTitle(for: entry))
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -369,7 +407,9 @@ extension SettingsWindowController {
         externalProcessorManagerKindPopups[entry.id] = kindPopup
 
         let executablePathField = NSTextField(string: entry.executablePath)
-        executablePathField.placeholderString = "alma"
+        executablePathField.placeholderString = entry.kind == .acp
+            ? "opencode / claude-code-acp / codex-acp"
+            : "alma"
         executablePathField.target = self
         executablePathField.action = #selector(externalProcessorExecutablePathChanged(_:))
         executablePathField.identifier = NSUserInterfaceItemIdentifier(entry.id.uuidString)
@@ -448,26 +488,65 @@ extension SettingsWindowController {
         }
         externalProcessorManagerArgumentFields[entry.id] = argumentFields
 
-        let entryStack = NSStackView(views: [
+        var entryRows: [NSView] = [
             headerRow,
             nameRow,
             kindRow,
-            pathRow,
+            pathRow
+        ]
+        entryRows.append(contentsOf: makeExternalProcessorACPRows(for: entry))
+        entryRows.append(contentsOf: [
             enabledRow,
             commandPreviewStack,
             argumentsHeaderRow,
             argumentStack
         ])
+
+        let entryStack = NSStackView(views: entryRows)
         entryStack.orientation = .vertical
         entryStack.spacing = 10
         entryStack.alignment = .leading
-        [headerRow, nameRow, kindRow, pathRow, enabledRow, commandPreviewStack, argumentsHeaderRow, argumentStack].forEach { row in
+        entryRows.forEach { row in
             row.translatesAutoresizingMaskIntoConstraints = false
             row.widthAnchor.constraint(equalTo: entryStack.widthAnchor).isActive = true
         }
         commandPreviewSurface.widthAnchor.constraint(equalTo: commandPreviewStack.widthAnchor).isActive = true
         pinCardContent(entryStack, into: card)
         return card
+    }
+
+    func makeExternalProcessorACPRows(for entry: ExternalProcessorEntry) -> [NSView] {
+        guard entry.kind == .acp else { return [] }
+
+        let permissionPopup = ThemedPopUpButton()
+        permissionPopup.addItems(withTitles: ACPPermissionPolicy.allCases.map(\.title))
+        permissionPopup.target = self
+        permissionPopup.action = #selector(externalProcessorPermissionPolicyChanged(_:))
+        permissionPopup.identifier = NSUserInterfaceItemIdentifier(entry.id.uuidString)
+        if let index = ACPPermissionPolicy.allCases.firstIndex(of: entry.acpPermissionPolicy) {
+            permissionPopup.selectItem(at: index)
+        }
+        externalProcessorManagerPermissionPopups[entry.id] = permissionPopup
+
+        let modelField = NSTextField(string: entry.acpModel ?? "")
+        modelField.placeholderString = "Default (agent setting)"
+        modelField.target = self
+        modelField.action = #selector(externalProcessorModelChanged(_:))
+        modelField.identifier = NSUserInterfaceItemIdentifier(entry.id.uuidString)
+        externalProcessorManagerModelFields[entry.id] = modelField
+
+        let workingDirectoryField = NSTextField(string: entry.acpWorkingDirectory ?? "")
+        workingDirectoryField.placeholderString = "Default (~)"
+        workingDirectoryField.target = self
+        workingDirectoryField.action = #selector(externalProcessorWorkingDirectoryChanged(_:))
+        workingDirectoryField.identifier = NSUserInterfaceItemIdentifier(entry.id.uuidString)
+        externalProcessorManagerWorkingDirectoryFields[entry.id] = workingDirectoryField
+
+        return [
+            makePreferenceRow(title: "Permissions", control: permissionPopup),
+            makePreferenceRow(title: "Model", control: modelField),
+            makePreferenceRow(title: "Working Dir", control: workingDirectoryField)
+        ]
     }
 
     func makeExternalProcessorArgumentRow(
@@ -513,6 +592,28 @@ extension SettingsWindowController {
         captureExternalProcessorManagerEdits()
         externalProcessorManagerState.selectedEntryID = selectedEntryIDFromPopup(sender)
         persistExternalProcessorManagerState()
+    }
+
+    @objc
+    func detectACPAgentsInManager() {
+        captureExternalProcessorManagerEdits()
+        let detected = detectInstalledACPAgentsProvider()
+        let importResult = ExternalProcessorManagerActions.importDetectedACPAgents(
+            detected,
+            into: externalProcessorManagerState
+        )
+        let message = ExternalProcessorManagerPresentation.acpImportFeedback(
+            addedEntries: importResult.addedEntries,
+            detectedCount: detected.count
+        )
+        if !importResult.addedEntries.isEmpty {
+            externalProcessorManagerState = importResult.state
+            persistExternalProcessorManagerState()
+            reloadExternalProcessorManagerSheetContent()
+        }
+        externalProcessorManagerFeedbackLabel?.stringValue = message
+        externalProcessorsStatusLabel.stringValue = message
+        externalProcessorsStatusLabel.isHidden = false
     }
 
     @objc
@@ -574,6 +675,26 @@ extension SettingsWindowController {
 
     @objc
     func externalProcessorKindChanged(_ sender: NSPopUpButton) {
+        captureExternalProcessorManagerEdits()
+        persistExternalProcessorManagerState()
+        reloadExternalProcessorManagerSheetContent()
+    }
+
+    @objc
+    func externalProcessorPermissionPolicyChanged(_ sender: NSPopUpButton) {
+        captureExternalProcessorManagerEdits()
+        persistExternalProcessorManagerState()
+        reloadExternalProcessorManagerSheetContent()
+    }
+
+    @objc
+    func externalProcessorModelChanged(_ sender: NSTextField) {
+        captureExternalProcessorManagerEdits()
+        persistExternalProcessorManagerState()
+    }
+
+    @objc
+    func externalProcessorWorkingDirectoryChanged(_ sender: NSTextField) {
         captureExternalProcessorManagerEdits()
         persistExternalProcessorManagerState()
     }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import UniformTypeIdentifiers
 
 extension SettingsWindowController {
@@ -15,13 +16,6 @@ extension SettingsWindowController {
         asrAPIKeyField.placeholderString = "sk-..."
         asrPromptField.placeholderString = "Optional add-on hints (appended after VoicePi default ASR bias prompt)"
         applyASRPlaceholders(for: model.asrBackend)
-
-        asrTestButton.target = self
-        asrTestButton.action = #selector(testRemoteASRConfiguration)
-
-        asrSaveButton.target = self
-        asrSaveButton.action = #selector(saveRemoteASRConfiguration)
-        asrSaveButton.keyEquivalent = "\r"
 
         asrBackendCardsStack.orientation = .vertical
         asrBackendCardsStack.spacing = 12
@@ -43,8 +37,8 @@ extension SettingsWindowController {
         ])
 
         let buttons = makeButtonGroup([
-            makeSecondaryActionButton(title: "Test Connection", action: #selector(testRemoteASRConfiguration)),
-            makePrimaryActionButton(title: "Save", action: #selector(saveRemoteASRConfiguration))
+            asrTestButton,
+            asrSaveButton
         ])
         let localModeHintView = makeASRLocalModeHintView()
         asrRemoteConfigurationSection = configurationSection
@@ -133,8 +127,8 @@ extension SettingsWindowController {
             makePreferenceRow(title: "Model", control: modelField)
         ])
         let actionButtons = makeButtonGroup([
-            makeSecondaryActionButton(title: "Test Connection", action: #selector(testConfiguration)),
-            makePrimaryActionButton(title: "Save", action: #selector(saveConfiguration))
+            testButton,
+            saveButton
         ])
         let connectionContent = makeVerticalStack(
             [configurationSection, makeSubtleCaption(Self.thinkingHelpText), actionButtons],
@@ -176,13 +170,6 @@ extension SettingsWindowController {
         modelField.placeholderString = "gpt-4o-mini"
         configurePostProcessingPopups()
         configurePromptWorkspaceControls()
-
-        testButton.target = self
-        testButton.action = #selector(testConfiguration)
-
-        saveButton.target = self
-        saveButton.action = #selector(saveConfiguration)
-        saveButton.keyEquivalent = "\r"
 
         let mainPanel = makeTextTabMainPanel()
         let previewCard = makeTextTabLivePreviewCard()
@@ -461,22 +448,43 @@ extension SettingsWindowController {
         scheduleTextLivePreviewUpdate(immediate: true)
     }
 
+    func cancelPendingTextLivePreview() {
+        textLivePreviewDebounceTimer?.invalidate()
+        textLivePreviewDebounceTimer = nil
+        textLivePreviewTask?.cancel()
+        textLivePreviewTask = nil
+    }
+
     func scheduleTextLivePreviewUpdate(immediate: Bool = false) {
         textLivePreviewDebounceTimer?.invalidate()
+        textLivePreviewDebounceTimer = nil
+
+        // Never fire live LLM / translation / external-CLI network or subprocess requests
+        // while the Settings window is closed, on another tab, or running tests.
+        guard window?.isVisible == true,
+              currentSection == .llm,
+              !RuntimeEnvironment.isRunningTests else {
+            return
+        }
 
         if immediate {
-            updateTextLivePreviewOutput()
+            updateTextLivePreviewOutput(force: true)
             return
         }
 
         textLivePreviewDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.updateTextLivePreviewOutput()
+                self?.updateTextLivePreviewOutput(force: false)
             }
         }
     }
 
-    func updateTextLivePreviewOutput() {
+    func updateTextLivePreviewOutput(force: Bool = false) {
+        guard window?.isVisible == true,
+              currentSection == .llm,
+              !RuntimeEnvironment.isRunningTests else {
+            return
+        }
         guard let inputField = textLivePreviewInputField,
               let outputLabel = textLivePreviewOutputLabel else {
             return
@@ -484,16 +492,48 @@ extension SettingsWindowController {
 
         let inputText = inputField.stringValue
         guard !inputText.isEmpty else {
+            lastTextLivePreviewFingerprint = nil
+            textLivePreviewTask?.cancel()
+            textLivePreviewTask = nil
             outputLabel.stringValue = ""
             return
         }
 
         let mode = currentPostProcessingMode()
+        let targetLang = currentTargetLanguage()
+        let translationProvider = currentTranslationProvider()
+        let refinementProvider = currentRefinementProvider()
+        let fieldsConfig = currentConfigurationFromFields()
+        let promptText = resolvedPromptTextFromControls() ?? ""
+        let selectedProcessor = model.selectedExternalProcessorEntry()
+        let selectedProcessorID = selectedProcessor?.id.uuidString ?? ""
+        let selectedProcessorKind = selectedProcessor?.kind.rawValue ?? ""
+        let fingerprint = [
+            inputText,
+            mode.rawValue,
+            targetLang.rawValue,
+            translationProvider.rawValue,
+            refinementProvider.rawValue,
+            fieldsConfig.baseURL,
+            fieldsConfig.model,
+            String(describing: fieldsConfig.enableThinking),
+            promptText,
+            selectedProcessorID,
+            selectedProcessorKind
+        ].joined(separator: "\u{1F}")
+
+        if !force && lastTextLivePreviewFingerprint == fingerprint {
+            return
+        }
+        lastTextLivePreviewFingerprint = fingerprint
+
+        textLivePreviewTask?.cancel()
         textLivePreviewRequestID += 1
         let requestID = textLivePreviewRequestID
 
-        Task { @MainActor [weak self] in
+        textLivePreviewTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            guard !Task.isCancelled else { return }
             guard let outputLabel = self.textLivePreviewOutputLabel else { return }
             guard requestID == self.textLivePreviewRequestID else { return }
 
@@ -504,32 +544,28 @@ extension SettingsWindowController {
                 processed = inputText
 
             case .translation:
-                // Use translation service
                 do {
-                    let targetLang = self.currentTargetLanguage()
-                    let provider = self.currentTranslationProvider()
                     let effectiveProvider = TranslationProvider.displayProvider(
                         mode: mode,
-                        storedProvider: provider,
+                        storedProvider: translationProvider,
                         appleTranslateSupported: AppleTranslateService.isSupported
                     )
 
                     if effectiveProvider == .llm {
                         let config = Self.livePreviewLLMConfiguration(
-                            from: self.currentConfigurationFromFields(),
+                            from: fieldsConfig,
                             mode: mode,
                             refinementProvider: .llm,
-                            resolvedPromptText: self.resolvedPromptTextFromControls()
+                            resolvedPromptText: promptText
                         )
                         guard config.isConfigured else {
                             processed = "[LLM not configured]"
-                            guard requestID == self.textLivePreviewRequestID else { return }
+                            guard !Task.isCancelled, requestID == self.textLivePreviewRequestID else { return }
                             outputLabel.stringValue = processed
                             outputLabel.textColor = .systemOrange
                             return
                         }
-                        let refiner = LLMRefiner()
-                        let result = try await refiner.refine(
+                        let result = try await self.livePreviewLLMRefiner.refine(
                             text: inputText,
                             configuration: config,
                             mode: .translation,
@@ -537,40 +573,35 @@ extension SettingsWindowController {
                         )
                         processed = result
                     } else {
-                        let translator = AppleTranslateService()
                         let sourceLanguage = self.model.selectedLanguage
-                        processed = try await translator.translate(
+                        processed = try await self.livePreviewAppleTranslator.translate(
                             text: inputText,
                             sourceLanguage: sourceLanguage,
                             targetLanguage: targetLang
                         )
                     }
                 } catch {
+                    guard !Task.isCancelled else { return }
                     processed = "[Translation error: \(error.localizedDescription)]"
                 }
 
             case .refinement:
-                // Use refinement (either LLM or external processor)
                 do {
-                    let refinementProvider = self.currentRefinementProvider()
-                    let prompt = self.resolvedPromptTextFromControls() ?? ""
-
                     if refinementProvider == .llm {
                         let config = Self.livePreviewLLMConfiguration(
-                            from: self.currentConfigurationFromFields(),
+                            from: fieldsConfig,
                             mode: mode,
                             refinementProvider: refinementProvider,
-                            resolvedPromptText: prompt
+                            resolvedPromptText: promptText
                         )
                         guard config.isConfigured else {
                             processed = "[LLM not configured]"
-                            guard requestID == self.textLivePreviewRequestID else { return }
+                            guard !Task.isCancelled, requestID == self.textLivePreviewRequestID else { return }
                             outputLabel.stringValue = processed
                             outputLabel.textColor = .systemOrange
                             return
                         }
-                        let refiner = LLMRefiner()
-                        let result = try await refiner.refine(
+                        let result = try await self.livePreviewLLMRefiner.refine(
                             text: inputText,
                             configuration: config,
                             mode: .refinement,
@@ -580,14 +611,56 @@ extension SettingsWindowController {
                     } else if refinementProvider == .externalProcessor {
                         if let processor = self.model.selectedExternalProcessorEntry(),
                            processor.isEnabled {
-                            let invocation = try AlmaCLIInvocationBuilder().build(
-                                executablePath: processor.executablePath,
-                                prompt: prompt,
-                                additionalArguments: processor.additionalArguments.map(\.value).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                            )
-                            let runner = ExternalProcessorRunner()
-                            let result = try await runner.run(invocation: invocation, stdin: inputText)
-                            processed = result
+                            switch processor.kind {
+                            case .almaCLI:
+                                let invocation = try AlmaCLIInvocationBuilder().build(
+                                    executablePath: processor.executablePath,
+                                    prompt: promptText,
+                                    additionalArguments: processor.additionalArguments
+                                        .map(\.value)
+                                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                        .filter { !$0.isEmpty }
+                                )
+                                processed = try await self.livePreviewExternalProcessorRunner.run(
+                                    invocation: invocation,
+                                    stdin: inputText
+                                )
+                            case .acp:
+                                let refiner = self.livePreviewExternalProcessorRefiner
+                                let streamingActive = OSAllocatedUnfairLock(initialState: true)
+                                defer {
+                                    streamingActive.withLock { $0 = false }
+                                }
+                                processed = try await refiner.refine(
+                                    text: inputText,
+                                    prompt: promptText,
+                                    processor: processor,
+                                    onProgress: { [weak self] event in
+                                        guard streamingActive.withLock({ $0 }) else { return }
+                                        let previewText: String?
+                                        switch event {
+                                        case .status(let status):
+                                            let trimmed = status.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            previewText = trimmed.isEmpty ? nil : trimmed
+                                        case .textDelta(let accumulatedText):
+                                            previewText = AppWorkflowSupport.streamingOverlayPreview(
+                                                from: accumulatedText
+                                            )
+                                        }
+                                        guard let previewText else { return }
+                                        Task { @MainActor [weak self] in
+                                            guard let self,
+                                                  streamingActive.withLock({ $0 }),
+                                                  requestID == self.textLivePreviewRequestID,
+                                                  let outputLabel = self.textLivePreviewOutputLabel else {
+                                                return
+                                            }
+                                            outputLabel.stringValue = previewText
+                                            outputLabel.textColor = .secondaryLabelColor
+                                        }
+                                    }
+                                )
+                            }
                         } else {
                             processed = "[No processor configured or enabled]"
                         }
@@ -595,11 +668,12 @@ extension SettingsWindowController {
                         processed = inputText
                     }
                 } catch {
+                    guard !Task.isCancelled else { return }
                     processed = "[Refinement error: \(error.localizedDescription)]"
                 }
             }
 
-            guard requestID == self.textLivePreviewRequestID else { return }
+            guard !Task.isCancelled, requestID == self.textLivePreviewRequestID else { return }
             outputLabel.stringValue = processed
             outputLabel.textColor = processed.hasPrefix("[") ? .systemOrange : self.currentThemePalette.accent
         }

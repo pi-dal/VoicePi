@@ -9,14 +9,15 @@ import Speech
 @MainActor
 extension AppController {
     func prepareForRecording() async -> Bool {
-        let accessibilityGranted = currentAccessibilityAuthorizationState(prompt: false) == .granted
+        let accessibilityState = currentAccessibilityAuthorizationState(prompt: false)
+        let accessibilityGranted = accessibilityState == .granted
         let microphoneGranted = await requestMicrophonePermissionIfNeeded()
         let speechGranted = await requestSpeechPermissionIfNeededIfNeededForBackend()
 
         updateAuthorizationStates(
             microphoneState: currentMicrophoneAuthorizationState(),
             speechState: currentSpeechAuthorizationState(),
-            accessibilityState: currentAccessibilityAuthorizationState(prompt: false),
+            accessibilityState: accessibilityState,
             inputMonitoringState: currentInputMonitoringAuthorizationState()
         )
 
@@ -27,7 +28,7 @@ extension AppController {
                 speechGranted: speechGranted
             ),
             backend: model.asrBackend,
-            remoteConfigurationReady: model.remoteASRConfiguration.isConfigured
+            remoteConfigurationReady: model.remoteASRConfiguration.isConfigured(for: model.asrBackend)
         ) {
             presentTransientError(message)
             return false
@@ -282,8 +283,10 @@ extension AppController {
             return
         }
 
-        let resolvedInputMonitoringState = inputMonitoringState ?? currentInputMonitoringAuthorizationState()
-        let resolvedAccessibilityState = accessibilityState ?? currentAccessibilityAuthorizationState(prompt: false)
+        let resolvedInputMonitoringState = inputMonitoringState
+            ?? (model.inputMonitoringAuthorization == .granted ? .granted : currentInputMonitoringAuthorizationState())
+        let resolvedAccessibilityState = accessibilityState
+            ?? (model.accessibilityAuthorization == .granted ? .granted : currentAccessibilityAuthorizationState(prompt: false))
         let plan = Self.cancelShortcutMonitorPlan(
             shortcut: model.cancelShortcut,
             inputMonitoringState: resolvedInputMonitoringState,

@@ -90,19 +90,13 @@ final class RecentInsertionRewriteCoordinator {
             return nil
         }
 
+        guard !reviewPanelVisible, !state.didAutoOpen else {
+            state.pendingAutoOpenSince = nil
+            activeState = state
+            return nil
+        }
+
         guard matchesSelection(snapshot, insertedText: state.session.insertedText) else {
-            state.pendingAutoOpenSince = nil
-            activeState = state
-            return nil
-        }
-
-        guard !reviewPanelVisible else {
-            state.pendingAutoOpenSince = nil
-            activeState = state
-            return nil
-        }
-
-        guard !state.didAutoOpen else {
             state.pendingAutoOpenSince = nil
             activeState = state
             return nil
@@ -168,16 +162,21 @@ final class RecentInsertionRewriteCoordinator {
         guard let snapshot, snapshot.inspection == .editable else {
             return false
         }
+        guard let rawSelectedText = snapshot.selectedText, !rawSelectedText.isEmpty else {
+            return false
+        }
+        if rawSelectedText == insertedText {
+            return true
+        }
 
-        let normalizedSelectedText = normalizedSnapshotSelection(snapshot.selectedText)
+        let normalizedSelectedText = normalizedSnapshotSelection(rawSelectedText)
         guard !normalizedSelectedText.isEmpty else {
             return false
         }
-        return normalizedSelectedText == normalizedSnapshotSelection(insertedText)
+        return normalizedSelectedText == insertedText
     }
 
-    private func normalizedSnapshotSelection(_ text: String?) -> String {
-        ExternalProcessorOutputSanitizer.sanitize(text ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    private func normalizedSnapshotSelection(_ text: String) -> String {
+        ExternalProcessorOutputSanitizer.sanitize(text)
     }
 }

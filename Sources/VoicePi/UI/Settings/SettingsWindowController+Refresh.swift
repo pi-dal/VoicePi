@@ -57,11 +57,6 @@ extension SettingsWindowController {
         let aboutPresentation = SettingsPresentation.aboutPresentation(infoDictionary: Bundle.main.infoDictionary)
         aboutVersionLabel.stringValue = aboutPresentation.version
         aboutBuildLabel.stringValue = aboutPresentation.build
-        aboutAuthorLabel.stringValue = aboutPresentation.author
-        aboutRepositoryLabel.stringValue = aboutPresentation.repositoryLinkDisplay
-        aboutWebsiteLabel.stringValue = aboutPresentation.websiteDisplay
-        aboutGitHubLabel.stringValue = aboutPresentation.githubDisplay
-        aboutXLabel.stringValue = aboutPresentation.xDisplay
         applyAboutUpdatePresentation()
     }
 
@@ -72,18 +67,9 @@ extension SettingsWindowController {
         homeModeShortcutLabel.stringValue = presentation.modeShortcutSummary
         homePromptShortcutLabel.stringValue = presentation.promptShortcutSummary
         homeProcessorShortcutLabel.stringValue = "Processor shortcut: \(model.processorShortcut.menuTitle)"
-        homeLanguageLabel.stringValue = model.selectedLanguage.menuTitle
         homeLanguageTitleLabel.stringValue = model.selectedLanguage.recognitionDisplayName
         homeAppearanceTitleLabel.stringValue = model.interfaceTheme.title
         homeAppearanceSubtitleLabel.stringValue = model.interfaceTheme == .system ? "Follow system" : "Selected theme"
-        homePermissionSummaryLabel.stringValue = presentation.permissionSummary
-        homeASRLabel.stringValue = presentation.asrSummary
-        homeLLMLabel.stringValue = presentation.llmSummary
-        shortcutHintLabel.stringValue = presentation.shortcutHint
-        cancelShortcutHintLabel.stringValue = presentation.cancelShortcutHint
-        modeShortcutHintLabel.stringValue = presentation.modeShortcutHint
-        promptShortcutHintLabel.stringValue = presentation.promptShortcutHint
-        processorShortcutHintLabel.stringValue = processorShortcutHintText(for: model.processorShortcut)
         homeSummaryLabel.stringValue = presentation.statusTone == .error
             ? presentation.statusSummary
             : "All systems go."
@@ -229,7 +215,9 @@ extension SettingsWindowController {
         )
         externalProcessorsSummaryLabel.stringValue = presentation.summaryText
         externalProcessorsDetailLabel.stringValue = presentation.detailText
-        rebuildExternalProcessorRows()
+        if currentSection == .externalProcessors || RuntimeEnvironment.isRunningTests {
+            rebuildExternalProcessorRows()
+        }
     }
 
     func rebuildExternalProcessorRows() {
@@ -348,25 +336,67 @@ extension SettingsWindowController {
 
         feedback("Testing \(displayTitle)…")
 
-        Task { @MainActor in
-            do {
-                let invocation = try AlmaCLIInvocationBuilder().build(
-                    executablePath: entry.executablePath,
-                    prompt: "VoicePi external processor test",
-                    additionalArguments: entry.additionalArguments.map(\.value).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                )
-                let runner = ExternalProcessorRunner()
-                let output = try await runner.run(invocation: invocation, stdin: "VoicePi test")
-                feedback(
-                    ExternalProcessorTestFeedback.message(
-                        forOutput: output,
-                        processorDisplayName: displayTitle
+        switch entry.kind {
+        case .almaCLI:
+            let runner = livePreviewExternalProcessorRunner
+            Task { @MainActor in
+                do {
+                    let invocation = try AlmaCLIInvocationBuilder().build(
+                        executablePath: entry.executablePath,
+                        prompt: "VoicePi external processor test",
+                        additionalArguments: entry.additionalArguments
+                            .map(\.value)
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
                     )
-                )
-            } catch {
-                feedback(error.localizedDescription)
+                    let output = try await runner.run(invocation: invocation, stdin: "VoicePi test")
+                    feedback(
+                        ExternalProcessorTestFeedback.message(
+                            forOutput: output,
+                            processorDisplayName: displayTitle
+                        )
+                    )
+                } catch {
+                    feedback(error.localizedDescription)
+                }
+            }
+        case .acp:
+            let refiner = livePreviewExternalProcessorRefiner
+            Task { @MainActor in
+                do {
+                    let output = try await refiner.testProcessor(entry)
+                    feedback(
+                        ExternalProcessorTestFeedback.message(
+                            forOutput: output,
+                            processorDisplayName: displayTitle
+                        )
+                    )
+                } catch {
+                    feedback(error.localizedDescription)
+                }
             }
         }
+    }
+
+    @objc
+    func detectACPAgentsFromPage() {
+        let detected = detectInstalledACPAgentsProvider()
+        let currentState = ExternalProcessorManagerState(
+            entries: model.externalProcessorEntries,
+            selectedEntryID: model.selectedExternalProcessorEntryID
+        )
+        let importResult = ExternalProcessorManagerActions.importDetectedACPAgents(detected, into: currentState)
+        if !importResult.addedEntries.isEmpty {
+            updateExternalProcessorModel(
+                entries: importResult.state.entries,
+                selectedEntryID: importResult.state.selectedEntryID
+            )
+        }
+        externalProcessorsStatusLabel.stringValue = ExternalProcessorManagerPresentation.acpImportFeedback(
+            addedEntries: importResult.addedEntries,
+            detectedCount: detected.count
+        )
+        externalProcessorsStatusLabel.isHidden = false
     }
 
     @objc

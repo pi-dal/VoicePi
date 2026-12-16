@@ -40,6 +40,7 @@ actor RealtimeASRSessionCoordinator {
     private var hasReportedTerminalError = false
     private var latestFinalText = ""
     private var preconnectBuffer = RealtimeASRPreconnectBuffer(byteLimit: preconnectBufferByteLimit)
+    private var didCaptureFallbackAudio = false
 
     private(set) var state: State = .idle
 
@@ -57,7 +58,7 @@ actor RealtimeASRSessionCoordinator {
     }
 
     var hasCapturedAudio: Bool {
-        preconnectBuffer.hasCapturedAudio
+        didCaptureFallbackAudio || preconnectBuffer.hasCapturedAudio
     }
 
     init(
@@ -96,6 +97,7 @@ actor RealtimeASRSessionCoordinator {
         self.hasReportedTerminalError = false
         self.latestFinalText = ""
         self.preconnectBuffer.reset()
+        self.didCaptureFallbackAudio = false
 
         let client: RemoteASRStreamingClient
         do {
@@ -127,7 +129,7 @@ actor RealtimeASRSessionCoordinator {
         switch state {
         case .recordingAndConnecting, .drainingBufferedAudio:
             preconnectBuffer.append(data)
-        case .recordingAndStreaming, .stoppingAndAwaitingRealtimeFinal:
+        case .recordingAndStreaming:
             guard let client else { return }
             do {
                 try await client.sendPCM16LEFrame(data)
@@ -135,8 +137,10 @@ actor RealtimeASRSessionCoordinator {
                 await degradeToBatchFallback()
             }
         case .recordingWithBatchFallback:
-            preconnectBuffer.append(data)
-        case .idle, .completed, .failed, .cancelled:
+            if !data.isEmpty {
+                didCaptureFallbackAudio = true
+            }
+        case .stoppingAndAwaitingRealtimeFinal, .idle, .completed, .failed, .cancelled:
             return
         }
     }
@@ -146,7 +150,10 @@ actor RealtimeASRSessionCoordinator {
             throw RemoteASRStreamingError.protocolError("invalidState")
         }
 
-        guard state == .recordingAndStreaming || state == .stoppingAndAwaitingRealtimeFinal else {
+        guard state == .drainingBufferedAudio
+            || state == .recordingAndStreaming
+            || state == .stoppingAndAwaitingRealtimeFinal
+        else {
             throw RemoteASRStreamingError.protocolError("invalidState")
         }
 
@@ -154,9 +161,18 @@ actor RealtimeASRSessionCoordinator {
             return latestFinalText
         }
 
+        let needsDrainBeforeFinish = (state == .drainingBufferedAudio)
         state = .stoppingAndAwaitingRealtimeFinal
 
         do {
+            // Wait for any in-flight `flushBufferedFrames` send to finish before draining remaining frames
+            // and sending `finishInput()`, preventing out-of-order or post-final chunks across actor re-entrancy.
+            await waitForActiveDrainToFinish()
+            if needsDrainBeforeFinish {
+                while let frame = preconnectBuffer.popFirst() {
+                    try await client.sendPCM16LEFrame(frame)
+                }
+            }
             try await client.finishInput()
             let finalText = try await client.awaitFinalResult(timeoutSeconds: finalTimeoutSecondsValue)
             latestFinalText = finalText
@@ -230,7 +246,11 @@ actor RealtimeASRSessionCoordinator {
         }
 
         guard state == .recordingAndConnecting || state == .drainingBufferedAudio else {
-            await client.close()
+            if let activeClient = self.client,
+               ObjectIdentifier(activeClient as AnyObject) == ObjectIdentifier(client as AnyObject) {
+                self.client = nil
+                await activeClient.close()
+            }
             return
         }
 
@@ -246,7 +266,33 @@ actor RealtimeASRSessionCoordinator {
         }
     }
 
+    private var isDrainingBufferedFrames = false
+    private var drainCompletionWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func waitForActiveDrainToFinish() async {
+        guard isDrainingBufferedFrames else { return }
+        await withCheckedContinuation { continuation in
+            if !isDrainingBufferedFrames {
+                continuation.resume()
+            } else {
+                drainCompletionWaiters.append(continuation)
+            }
+        }
+    }
+
+    private func finishActiveDrainIfNeeded() {
+        isDrainingBufferedFrames = false
+        guard !drainCompletionWaiters.isEmpty else { return }
+        let waiters = drainCompletionWaiters
+        drainCompletionWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
     private func flushBufferedFrames(to client: RemoteASRStreamingClient) async throws {
+        isDrainingBufferedFrames = true
+        defer { finishActiveDrainIfNeeded() }
         while state == .drainingBufferedAudio {
             guard let frame = preconnectBuffer.popFirst() else { return }
             try await client.sendPCM16LEFrame(frame)
@@ -302,25 +348,31 @@ actor RealtimeASRSessionCoordinator {
     private func cleanupAfterSession(clearCallbacks: Bool) async {
         connectTask?.cancel()
         connectTask = nil
-        await client?.close()
+        let closingClient = client
+        client = nil
         eventsTask?.cancel()
         eventsTask = nil
-        client = nil
         hasReportedTerminalError = false
         if clearCallbacks {
             callbacks = nil
         }
+        await closingClient?.close()
     }
 
     private func degradeToBatchFallback() async {
         guard state != .recordingWithBatchFallback else { return }
+        if preconnectBuffer.hasCapturedAudio {
+            didCaptureFallbackAudio = true
+        }
+        preconnectBuffer.reset()
         state = .recordingWithBatchFallback
         connectTask?.cancel()
         connectTask = nil
-        await client?.close()
+        let closingClient = client
         client = nil
         eventsTask?.cancel()
         eventsTask = nil
+        await closingClient?.close()
     }
 
     private func failSession(message: String) async {
