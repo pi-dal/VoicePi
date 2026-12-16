@@ -62,7 +62,7 @@ function makeEl(tag: string): any {
     querySelectorAll: mockQuerySelectorAll,
     getContext: vi.fn(() => null),
     getBoundingClientRect: vi.fn(() => ({ left: 0, right: 100, top: 0, bottom: 100 })),
-    classList: { add: vi.fn(), remove: vi.fn() },
+    classList: { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() },
     removeEventListener: mockRemoveEventListener,
     addEventListener: (event: string, handler: Function) => addListener(el, event, handler),
     textContent: "",
@@ -113,7 +113,13 @@ vi.stubGlobal("document", {
     removeChild: vi.fn(),
     innerHTML: "",
   },
-  documentElement: { style: {} as CSSStyleDeclaration, addEventListener: vi.fn() },
+  documentElement: {
+    style: {
+      setProperty: vi.fn(),
+      removeProperty: vi.fn(),
+    } as unknown as CSSStyleDeclaration,
+    addEventListener: vi.fn(),
+  },
   querySelector: vi.fn(),
   querySelectorAll: mockQuerySelectorAll,
   createElement: (tag: string) => makeEl(tag),
@@ -264,33 +270,75 @@ describe("AppController interactions", () => {
     expect(resizeObserverInstances[0].observe).toHaveBeenCalledWith(hero);
   });
 
-  test("startup mounts page motion observers for rendered sections", async () => {
+  test("startup avoids dead scroll listeners and patches theme/highlight/version without replacing contentLayer", async () => {
     const { startApp } = await import("./app-controller");
 
     const root = makeEl("div");
     root.id = "app";
     const hero = makeEl("section");
     const atmosphere = makeEl("div");
-    const sections = [makeEl("section"), makeEl("section"), makeEl("section")];
 
     (document.querySelector as any).mockImplementation((selector: string) => {
       if (selector === ".hero") return hero;
       if (selector === ".theme-atmosphere") return atmosphere;
       return null;
     });
-    (document.querySelectorAll as any).mockImplementation((selector: string) => {
-      if (selector === "[data-motion-section]") return sections;
-      return [];
+
+    const controller = startApp(root, createSiteState(entries, "sunny"));
+    const initialHtml = controller.contentLayer.innerHTML;
+
+    expect(intersectionObserverInstances).toHaveLength(0);
+    expect((window.addEventListener as any).mock.calls.some(([type]: [string]) => type === "scroll")).toBe(false);
+
+    const themeButton = makeEl("button");
+    themeButton.dataset.theme = "moon";
+    root.dispatchEvent(click(themeButton));
+
+    const highlightLink = makeEl("a");
+    highlightLink.dataset.highlightLink = "settings-home";
+    root.dispatchEvent(click(highlightLink));
+
+    // contentLayer.innerHTML is never torn down and rewritten after initial mount
+    expect(controller.contentLayer.innerHTML).toBe(initialHtml);
+    expect(resizeObserverInstances).toHaveLength(1);
+  });
+
+  test("clicking an unloaded archive version lazily loads and merges historical changelog sections once", async () => {
+    const { startApp } = await import("./app-controller");
+
+    const bootstrapEntries: ChangelogEntry[] = [
+      entries[0],
+      {
+        slug: "v1.3.1",
+        version: "1.3.1",
+        title: "VoicePi v1.3.1",
+        summary: "Earlier release summary.",
+        sections: []
+      }
+    ];
+    const loadArchiveEntries = vi.fn(async () => [
+      {
+        slug: "v1.3.1",
+        version: "1.3.1",
+        title: "VoicePi v1.3.1",
+        sections: [{ title: "Fixed", body: "- Archived fix." }]
+      }
+    ]);
+
+    const root = makeEl("div");
+    const controller = startApp(root, createSiteState(bootstrapEntries, "sunny"), {
+      loadArchiveEntries
     });
 
-    startApp(root, createSiteState(entries, "sunny"));
+    const versionButton = makeEl("button");
+    versionButton.dataset.version = "1.3.1";
+    root.dispatchEvent(click(versionButton));
 
-    expect(intersectionObserverInstances).toHaveLength(1);
-    expect(intersectionObserverInstances[0].observe).toHaveBeenCalledTimes(sections.length);
-    for (const section of sections) {
-      expect(intersectionObserverInstances[0].observe).toHaveBeenCalledWith(section);
-      expect(section.classList.add).toHaveBeenCalledWith("is-visible");
-    }
+    await controller.archiveLoadPromise;
+
+    expect(loadArchiveEntries).toHaveBeenCalledTimes(1);
+    expect(controller.state.activeVersion).toBe("1.3.1");
+    expect(controller.state.entries[1]?.sections).toEqual([{ title: "Fixed", body: "- Archived fix." }]);
   });
 
   // ── Install tab ────────────────────────────────────────────────────────

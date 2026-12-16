@@ -67,7 +67,9 @@ const highlightItems = [
     sunnyAlt: "VoicePi mode switch panel in Sunny Mode",
     moonAlt: "VoicePi mode switch panel in Moonlight Mode",
     sunnyImage: "/media/screenshots/mode-switch-sunny.webp",
-    moonImage: "/media/screenshots/mode-switch-moon.webp"
+    moonImage: "/media/screenshots/mode-switch-moon.webp",
+    width: 944,
+    height: 272
   },
   {
     id: "recording-overlay",
@@ -78,7 +80,9 @@ const highlightItems = [
     sunnyAlt: "VoicePi recording overlay in Sunny Mode",
     moonAlt: "VoicePi recording overlay in Moonlight Mode",
     sunnyImage: "/media/screenshots/recording-sunny.webp",
-    moonImage: "/media/screenshots/recording-moon.webp"
+    moonImage: "/media/screenshots/recording-moon.webp",
+    width: 560,
+    height: 112
   },
   {
     id: "settings-home",
@@ -89,7 +93,9 @@ const highlightItems = [
     sunnyAlt: "VoicePi settings home in Sunny Mode",
     moonAlt: "VoicePi settings home in Moonlight Mode",
     sunnyImage: "/media/screenshots/settings-home-sunny.webp",
-    moonImage: "/media/screenshots/settings-home-moon.webp"
+    moonImage: "/media/screenshots/settings-home-moon.webp",
+    width: 1200,
+    height: 800
   }
 ] as const;
 
@@ -158,16 +164,94 @@ function renderReleaseSection(section: ChangelogEntry["sections"][number]): stri
   `;
 }
 
-function resolveThemeLabel(theme: SiteTheme): string {
-  return theme === "sunny" ? "Sunny Mode" : "Moonlight Mode";
-}
-
-function resolveHeroSummary(theme: SiteTheme): string {
+export function resolveHeroSummary(theme: SiteTheme): string {
   if (theme === "sunny") {
     return "Clarity. Your thoughts, effortlessly present in the light.";
   }
 
   return "Focus. Turning whispers into wisdom in the quiet.";
+}
+
+export function resolveEntrySummary(entry: ChangelogEntry): string {
+  return entry.summary ?? entry.sections.find((section) => section.title === "Highlights")?.body ?? entry.title;
+}
+
+export function renderInstallPanelContent(state: SiteState): string {
+  const install = installContent[state.installTab];
+
+  if (state.installDialogStage === "prompt") {
+    return `
+      <div class="install-prompt">
+        <p class="eyebrow">VoicePi</p>
+        <p class="install-prompt-line">Become part of the flow.</p>
+        <div class="install-tabs" role="tablist" aria-label="Install options">
+          <button class="install-tab${state.installTab === "homebrew" ? " is-active" : ""}" data-install-tab="homebrew" role="tab" aria-selected="${state.installTab === "homebrew"}">${installContent.homebrew.chipLabel}</button>
+          <button class="install-tab${state.installTab === "download" ? " is-active" : ""}" data-install-tab="download" role="tab" aria-selected="${state.installTab === "download"}">${installContent.download.chipLabel}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="install-followup">
+      <div class="install-followup-info">
+        <p class="install-followup-kicker">${install.followup}</p>
+        <div class="install-copy">
+          <h3>${install.title}</h3>
+          <p>${install.detail}</p>
+        </div>
+      </div>
+      <div class="install-followup-interactive">
+        <pre class="install-command"><code>${install.renderCommand()}</code></pre>
+        <div class="install-actions">
+          <button class="copy-button" data-copy="${escapeHtml(install.command)}">Copy Command</button>
+          <a class="link-button" href="${install.href}" target="_blank" rel="noreferrer">${install.cta}</a>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderReleaseRailList(state: SiteState): string {
+  return state.entries.map((entry) => {
+    const isActive = entry.version === state.activeVersion;
+    const summary = resolveEntrySummary(entry);
+    const preview = isActive
+      ? entry.sections
+          .slice(0, 2)
+          .map((section) => `<p><strong>${escapeHtml(section.title)}:</strong> ${escapeHtml(section.body.replace(/^- /gm, "").split("\n")[0] ?? "")}</p>`)
+          .join("")
+      : "";
+
+    return `
+      <article class="release-pill${isActive ? " is-active" : ""}">
+        <button class="release-select" data-version="${entry.version}">
+          <span class="release-version">${entry.version}</span>
+          <span class="release-title">${escapeHtml(summary)}</span>
+        </button>
+        ${isActive && preview ? `<div class="release-pill-preview">${preview}</div>` : ""}
+      </article>
+    `;
+  }).join("");
+}
+
+export function renderReleasePanelContent(activeEntry: ChangelogEntry): string {
+  const sections = activeEntry.sections.length > 0
+    ? activeEntry.sections
+    : [{ title: "Highlights", body: resolveEntrySummary(activeEntry) }];
+
+  return `
+    <div class="release-panel-head">
+      <div>
+        <p class="release-panel-kicker">Currently Open</p>
+        <h3>${escapeHtml(activeEntry.title)}</h3>
+      </div>
+      <p class="release-panel-meta">${sections.length} sections</p>
+    </div>
+    <div class="release-panel-scroll">
+      ${sections.map(renderReleaseSection).join("")}
+    </div>
+  `;
 }
 
 function renderHighlightNav(activeHighlight: SiteState["activeHighlight"]): string {
@@ -196,11 +280,11 @@ function renderGalleryFrames(activeHighlight: SiteState["activeHighlight"]): str
       <div class="gallery-pair">
         <figure class="gallery-shot">
           <figcaption>Sunny Mode</figcaption>
-          <img src="${frame.sunnyImage}" alt="${frame.sunnyAlt}" />
+          <img src="${frame.sunnyImage}" alt="${frame.sunnyAlt}" width="${frame.width}" height="${frame.height}" loading="lazy" decoding="async" />
         </figure>
         <figure class="gallery-shot">
           <figcaption>Moonlight Mode</figcaption>
-          <img src="${frame.moonImage}" alt="${frame.moonAlt}" />
+          <img src="${frame.moonImage}" alt="${frame.moonAlt}" width="${frame.width}" height="${frame.height}" loading="lazy" decoding="async" />
         </figure>
       </div>
     </article>
@@ -216,7 +300,6 @@ function resolveHighlightClass(
 
 export function renderApp(state: SiteState): string {
   const activeEntry = state.entries.find((entry) => entry.version === state.activeVersion) ?? state.entries[0];
-  const install = installContent[state.installTab];
 
   return `
     <main class="page-shell">
@@ -232,7 +315,7 @@ export function renderApp(state: SiteState): string {
         <div class="hero-body">
           <div class="hero-copy">
             <div class="hero-title-lockup">
-              <img class="hero-icon" src="/media/icons/voicepi-icon.webp" alt="VoicePi icon" />
+              <img class="hero-icon" src="/media/icons/voicepi-icon.webp" alt="VoicePi icon" width="440" height="240" fetchpriority="high" decoding="async" />
               <div>
                 <h1 id="hero-title">VoicePi</h1>
                 <p class="hero-intro">
@@ -265,7 +348,6 @@ export function renderApp(state: SiteState): string {
                 <span class="scene-monitor-line scene-monitor-line-1"></span>
                 <span class="scene-monitor-line scene-monitor-line-2"></span>
                 <span class="scene-monitor-line scene-monitor-line-3"></span>
-                <span class="scene-monitor-cursor"></span>
               </div>
 
               <div class="scene-character">
@@ -308,33 +390,7 @@ export function renderApp(state: SiteState): string {
             </div>
 
             <aside class="install-panel install-dialog" aria-label="Install options">
-              ${state.installDialogStage === "prompt" ? `
-                <div class="install-prompt">
-                  <p class="eyebrow">VoicePi</p>
-                  <p class="install-prompt-line">Become part of the flow.</p>
-                  <div class="install-tabs" role="tablist" aria-label="Install options">
-                    <button class="install-tab${state.installTab === "homebrew" ? " is-active" : ""}" data-install-tab="homebrew" role="tab" aria-selected="${state.installTab === "homebrew"}">${installContent.homebrew.chipLabel}</button>
-                    <button class="install-tab${state.installTab === "download" ? " is-active" : ""}" data-install-tab="download" role="tab" aria-selected="${state.installTab === "download"}">${installContent.download.chipLabel}</button>
-                  </div>
-                </div>
-              ` : `
-                <div class="install-followup">
-                  <div class="install-followup-info">
-                    <p class="install-followup-kicker">${install.followup}</p>
-                    <div class="install-copy">
-                      <h3>${install.title}</h3>
-                      <p>${install.detail}</p>
-                    </div>
-                  </div>
-                  <div class="install-followup-interactive">
-                    <pre class="install-command"><code>${install.renderCommand()}</code></pre>
-                    <div class="install-actions">
-                      <button class="copy-button" data-copy="${escapeHtml(install.command)}">Copy Command</button>
-                      <a class="link-button" href="${install.href}" target="_blank" rel="noreferrer">${install.cta}</a>
-                    </div>
-                  </div>
-                </div>
-              `}
+              ${renderInstallPanelContent(state)}
             </aside>
           </div>
         </div>
@@ -468,38 +524,12 @@ export function renderApp(state: SiteState): string {
               <p class="release-rail-meta">${state.entries.length} releases</p>
             </div>
             <div class="release-rail-list">
-              ${state.entries.map((entry) => {
-                const isActive = entry.version === state.activeVersion;
-                const summary = entry.sections.find((section) => section.title === "Highlights")?.body ?? entry.title;
-                const preview = entry.sections
-                  .slice(0, 2)
-                  .map((section) => `<p><strong>${escapeHtml(section.title)}:</strong> ${escapeHtml(section.body.replace(/^- /gm, "").split("\n")[0] ?? "")}</p>`)
-                  .join("");
-
-                return `
-                  <article class="release-pill${isActive ? " is-active" : ""}">
-                    <button class="release-select" data-version="${entry.version}">
-                      <span class="release-version">${entry.version}</span>
-                      <span class="release-title">${escapeHtml(summary)}</span>
-                    </button>
-                    ${isActive && preview ? `<div class="release-pill-preview">${preview}</div>` : ""}
-                  </article>
-                `;
-              }).join("")}
+              ${renderReleaseRailList(state)}
             </div>
           </aside>
 
           <div class="release-panel">
-            <div class="release-panel-head">
-              <div>
-                <p class="release-panel-kicker">Currently Open</p>
-                <h3>${escapeHtml(activeEntry.title)}</h3>
-              </div>
-              <p class="release-panel-meta">${activeEntry.sections.length} sections</p>
-            </div>
-            <div class="release-panel-scroll">
-              ${activeEntry.sections.map(renderReleaseSection).join("")}
-            </div>
+            ${renderReleasePanelContent(activeEntry)}
           </div>
         </div>
       </section>

@@ -7,6 +7,7 @@ export interface ChangelogEntry {
   slug: string;
   version: string;
   title: string;
+  summary?: string;
   sections: ChangelogSection[];
 }
 

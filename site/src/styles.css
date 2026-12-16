@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap");
-
 :root {
   color-scheme: light;
   --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", serif;
@@ -7,7 +5,6 @@
   --page-width: min(1160px, calc(100vw - 36px));
   --radius-hero: 44px;
   --radius-panel: 30px;
-  --radius-soft: 22px;
   --radius-pill: 999px;
   --transition-slow: 520ms cubic-bezier(0.22, 1, 0.36, 1);
   --transition-fast: 220ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -16,7 +13,7 @@
 :root,
 body[data-theme="sunny"] {
   --bg: #f8edcf;
-  --panel: rgba(255, 250, 239, 0.76);
+  --panel: rgba(255, 250, 239, 0.88);
   --panel-strong: rgba(255, 248, 231, 0.94);
   --panel-soft: rgba(255, 252, 244, 0.64);
   --line: rgba(146, 104, 28, 0.15);
@@ -33,10 +30,7 @@ body[data-theme="sunny"] {
   --beam: rgba(255, 243, 188, 0.82);
   --theme-sun-core: #ffc44d;
   --theme-sun-halo: rgba(255, 215, 120, 0.72);
-  --theme-sun-glint: rgba(255, 245, 206, 0.82);
-  --particle: rgba(210, 126, 36, 0.82);
   --scene-shell: rgba(255, 243, 218, 0.64);
-  --scene-shell-strong: rgba(255, 228, 181, 0.7);
   --scene-desk-top: #d8b082;
   --scene-desk-bottom: #bf9566;
   --scene-monitor-body: #614c3f;
@@ -55,14 +49,14 @@ body[data-theme="sunny"] {
   --scene-wave: rgba(227, 124, 31, 0.86);
   --scene-fragment-bg: rgba(255, 245, 220, 0.8);
   --scene-fragment-text: rgba(96, 58, 15, 0.72);
-  --dialog-surface: rgba(255, 248, 232, 0.95);
+  --dialog-surface: rgba(255, 248, 232, 0.97);
   --dialog-shadow: 0 34px 62px rgba(121, 71, 17, 0.2);
 }
 
 body[data-theme="moon"] {
   color-scheme: dark;
   --bg: #08111d;
-  --panel: rgba(8, 17, 30, 0.8);
+  --panel: rgba(8, 17, 30, 0.9);
   --panel-strong: rgba(10, 20, 36, 0.95);
   --panel-soft: rgba(14, 27, 47, 0.72);
   --line: rgba(168, 200, 255, 0.14);
@@ -80,9 +74,7 @@ body[data-theme="moon"] {
   --theme-moon-core: #dbe7ff;
   --theme-moon-halo: rgba(150, 180, 255, 0.26);
   --theme-moon-shadow: rgba(6, 15, 29, 0.88);
-  --particle: rgba(214, 228, 255, 0.9);
   --scene-shell: rgba(12, 24, 42, 0.76);
-  --scene-shell-strong: rgba(16, 34, 58, 0.82);
   --scene-desk-top: #233d63;
   --scene-desk-bottom: #182b46;
   --scene-monitor-body: #304f76;
@@ -101,7 +93,7 @@ body[data-theme="moon"] {
   --scene-wave: rgba(170, 200, 255, 0.88);
   --scene-fragment-bg: rgba(17, 31, 52, 0.84);
   --scene-fragment-text: rgba(212, 230, 255, 0.82);
-  --dialog-surface: rgba(14, 28, 49, 0.94);
+  --dialog-surface: rgba(14, 28, 49, 0.96);
   --dialog-shadow: 0 36px 74px rgba(2, 8, 20, 0.58);
 }
 
@@ -136,7 +128,6 @@ a {
     background-color var(--transition-fast),
     border-color var(--transition-fast),
     color var(--transition-fast),
-    box-shadow var(--transition-fast),
     opacity var(--transition-fast);
 }
 
@@ -145,7 +136,6 @@ button {
 }
 
 .atmosphere-canvas,
-.noise-layer,
 .beam-layer,
 .theme-celestial-layer,
 .theme-atmosphere {
@@ -156,16 +146,6 @@ button {
 
 .atmosphere-canvas {
   z-index: 0;
-}
-
-.noise-layer {
-  z-index: 1;
-  opacity: 0.08;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-  background-size: 26px 26px;
-  mix-blend-mode: soft-light;
 }
 
 .beam-layer {
@@ -212,7 +192,6 @@ button {
   width: 320px;
   height: 320px;
   border-radius: 999px;
-  filter: blur(4px);
   animation: orb-float 18s ease-in-out infinite;
 }
 
@@ -226,10 +205,6 @@ button {
 .theme-celestial-mask,
 .theme-celestial-glint {
   pointer-events: none;
-}
-
-.theme-particle {
-  background: var(--particle);
 }
 
 body[data-theme="sunny"] .theme-celestial-halo {
@@ -274,20 +249,6 @@ body[data-theme="sunny"] .theme-particle {
   animation: sunny-leaf-drift 18s linear infinite;
 }
 
-body[data-theme="sunny"] .theme-particle-2,
-body[data-theme="sunny"] .theme-particle-5,
-body[data-theme="sunny"] .theme-particle-9,
-body[data-theme="sunny"] .theme-particle-11 {
-  transform: scale(0.82);
-}
-
-body[data-theme="sunny"] .theme-particle-4,
-body[data-theme="sunny"] .theme-particle-8,
-body[data-theme="sunny"] .theme-particle-10,
-body[data-theme="sunny"] .theme-particle-12 {
-  transform: scale(1.14);
-}
-
 body[data-theme="moon"] .theme-celestial-halo {
   background: radial-gradient(circle, var(--theme-moon-halo), transparent 70%);
 }
@@ -330,19 +291,6 @@ body[data-theme="moon"] .theme-particle {
     0 0 0 3px rgba(214, 228, 255, 0.06),
     0 0 28px rgba(214, 228, 255, 0.52);
   animation: moon-twinkle 4.6s ease-in-out infinite;
-}
-
-body[data-theme="moon"] .theme-particle-3,
-body[data-theme="moon"] .theme-particle-7,
-body[data-theme="moon"] .theme-particle-10,
-body[data-theme="moon"] .theme-particle-12 {
-  transform: scale(1.28);
-}
-
-body[data-theme="moon"] .theme-particle-2,
-body[data-theme="moon"] .theme-particle-6,
-body[data-theme="moon"] .theme-particle-9 {
-  transform: scale(0.78);
 }
 
 body[data-theme="moon"] .theme-particle::before,
@@ -450,29 +398,15 @@ body[data-theme="moon"] .theme-particle::after {
   position: relative;
   border: 1px solid var(--line);
   background: var(--panel);
-  backdrop-filter: blur(18px);
   box-shadow: var(--hero-shadow);
 }
 
-.hero,
 .highlights,
+.config-archive,
 .changelog,
 .footprint {
-  opacity: 0;
-  transform: translateY(16px);
-  animation: rise-in 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.highlights {
-  animation-delay: 100ms;
-}
-
-.changelog {
-  animation-delay: 180ms;
-}
-
-.footprint {
-  animation-delay: 260ms;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 640px;
 }
 
 .hero {
@@ -531,15 +465,9 @@ body[data-theme="moon"] .theme-particle::after {
 .release-panel {
   position: relative;
   border: 1px solid var(--line);
-  background: var(--panel-soft);
-  backdrop-filter: blur(14px);
-  box-shadow: var(--panel-shadow);
-}
-
-.gallery-window,
-.release-rail,
-.release-panel {
   border-radius: var(--radius-panel);
+  background: var(--panel-soft);
+  box-shadow: var(--panel-shadow);
 }
 
 .release-rail,
@@ -564,6 +492,7 @@ body[data-theme="moon"] .theme-particle::after {
 
 .hero-icon {
   width: 200px;
+  height: auto;
   border-radius: 44px;
   box-shadow: 0 32px 64px rgba(0, 0, 0, 0.2);
 }
@@ -705,7 +634,6 @@ h3 {
   height: 42%;
   border-radius: 38% 26% 42% 30%;
   background: radial-gradient(circle at 20% 12%, var(--scene-window-cast), transparent 72%);
-  filter: blur(4px);
   z-index: 1;
 }
 
@@ -794,13 +722,9 @@ h3 {
   background: color-mix(in srgb, var(--scene-monitor-body) 62%, white 38%);
 }
 
-.scene-monitor-line,
-.scene-monitor-cursor {
+.scene-monitor-line {
   position: absolute;
   z-index: 1;
-}
-
-.scene-monitor-line {
   left: 24px;
   height: 2px;
   border-radius: var(--radius-pill);
@@ -821,10 +745,6 @@ h3 {
 .scene-monitor-line-3 {
   top: 50px;
   width: 56%;
-}
-
-.scene-monitor-cursor {
-  display: none;
 }
 
 .scene-character {
@@ -1118,7 +1038,6 @@ h3 {
 }
 
 .scene-desk {
-  position: absolute;
   left: 8%;
   right: 0;
   bottom: 3%;
@@ -1155,7 +1074,6 @@ h3 {
   height: 18%;
   border-radius: 999px;
   background: radial-gradient(circle, rgba(0, 0, 0, 0.22), transparent 68%);
-  filter: blur(8px);
   opacity: 0.6;
 }
 
@@ -1178,16 +1096,15 @@ h3 {
 .install-prompt,
 .install-followup {
   position: relative;
-  display: grid;
-  gap: 10px;
-  padding: 16px 18px;
   border: 1px solid color-mix(in srgb, var(--line-strong) 72%, transparent);
   background: var(--dialog-surface);
-  backdrop-filter: blur(16px);
   box-shadow: var(--dialog-shadow);
 }
 
 .install-prompt {
+  display: grid;
+  gap: 8px;
+  padding: 16px 18px;
   border-radius: 26px 26px 26px 12px;
 }
 
@@ -1215,10 +1132,6 @@ h3 {
   justify-self: center;
   border-radius: 24px;
   padding: 24px 32px;
-}
-
-.install-followup::after {
-  display: none;
 }
 
 .install-followup-info {
@@ -1252,7 +1165,6 @@ body[data-theme="moon"] .scene-window-light {
 
 body[data-theme="moon"] .scene-window-cast {
   opacity: 0.5;
-  filter: blur(8px);
 }
 
 body[data-theme="moon"] .scene-lamp {
@@ -1271,17 +1183,12 @@ body[data-theme="moon"] .scene-steam {
   opacity: 0.24;
 }
 
-body[data-theme="moon"] .install-panel {
-  border-color: transparent;
-}
-
 body[data-theme="moon"] .install-prompt,
 body[data-theme="moon"] .install-followup {
   border-color: color-mix(in srgb, var(--line-strong) 88%, transparent);
 }
 
-.install-copy,
-.install-prompt {
+.install-copy {
   display: grid;
   gap: 8px;
 }
@@ -1303,10 +1210,6 @@ body[data-theme="moon"] .install-followup {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-faint);
-}
-
-.install-copy {
-  gap: 8px;
 }
 
 .install-copy h3 {
@@ -1353,7 +1256,6 @@ body[data-theme="moon"] .install-followup {
 
 .theme-chip.is-active,
 .install-tab.is-active,
-.highlight-nav-button.is-active,
 .copy-button:hover,
 .link-button:hover,
 .release-pill.is-active .release-select {
@@ -1426,12 +1328,6 @@ body[data-theme="moon"] .install-followup {
 
 .token-value {
   color: var(--text-soft);
-}
-
-.token-url {
-  color: var(--accent-strong);
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--accent-strong) 50%, transparent);
 }
 
 .section-heading {
@@ -1582,6 +1478,7 @@ body[data-theme="moon"] .footprint {
 
 .gallery-shot img {
   width: 100%;
+  height: auto;
   border-radius: 18px;
   border: 1px solid var(--line);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.14);
@@ -1755,21 +1652,10 @@ body[data-theme="moon"] .footprint {
   color: var(--text-faint);
 }
 
-.footprint-item dd {
-  margin: 0;
-}
-
 .footprint-item a {
   color: var(--text);
   text-decoration: none;
   border-bottom: 1px solid transparent;
-}
-
-@keyframes rise-in {
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 @keyframes orb-float {
@@ -1779,20 +1665,6 @@ body[data-theme="moon"] .footprint {
   }
   50% {
     transform: translate3d(0, -14px, 0) scale(1.04);
-  }
-}
-
-@keyframes sunny-drift {
-  0% {
-    transform: translate3d(0, 0, 0) rotate(0deg);
-    opacity: 0;
-  }
-  12% {
-    opacity: 0.78;
-  }
-  100% {
-    transform: translate3d(68px, 132px, 0) rotate(220deg);
-    opacity: 0;
   }
 }
 
@@ -1867,17 +1739,6 @@ body[data-theme="moon"] .footprint {
   }
   100% {
     transform: translateX(calc(var(--steam-x) + 3px)) translateY(-24px) rotate(calc(var(--steam-tilt) + 9deg));
-    opacity: 0;
-  }
-}
-
-@keyframes cursor-blink {
-  0%,
-  46% {
-    opacity: 1;
-  }
-  47%,
-  100% {
     opacity: 0;
   }
 }
