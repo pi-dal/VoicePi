@@ -75,16 +75,10 @@ struct VoiceOverlayDeckView: View {
         .overlay(
             cardShape.stroke(
                 isError
-                    ? VoicePiTheme.Colors.danger.opacity(0.45)
-                    : VoicePiTheme.Colors.accent.opacity(0.30),
-                lineWidth: 1
+                    ? VoicePiTheme.Colors.danger.opacity(0.4)
+                    : VoicePiTheme.Colors.separator,
+                lineWidth: 0.75
             )
-        )
-        .shadow(
-            color: VoicePiTheme.Shadow.cardColor,
-            radius: VoicePiTheme.Shadow.cardRadius,
-            x: 0,
-            y: VoicePiTheme.Shadow.cardY
         )
     }
 
@@ -93,10 +87,10 @@ struct VoiceOverlayDeckView: View {
         switch phase {
         case .refining:
             recoveryPillButton(
-                title: "Use Raw",
+                title: "用原文",
                 foreground: VoicePiTheme.Colors.text,
                 background: VoicePiTheme.Colors.fill,
-                accessibilityLabel: "跳过精炼并用识别原文上屏",
+                accessibilityLabel: "跳过润色并用识别原文上屏",
                 action: bridge.useRaw
             )
 
@@ -295,20 +289,7 @@ struct VoiceOverlayDeckView: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            LinearGradient(
-                colors: [
-                    VoicePiTheme.Colors.accentSoft,
-                    VoicePiTheme.Colors.accent.opacity(0.20),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            ),
-            in: stageShape
-        )
-        .overlay(
-            stageShape.stroke(VoicePiTheme.Colors.accent.opacity(0.42), lineWidth: 1.5)
-        )
+        .background(VoicePiTheme.Colors.accentSoft, in: stageShape)
     }
 
     @ViewBuilder
@@ -326,19 +307,13 @@ struct VoiceOverlayDeckView: View {
                         color: VoicePiTheme.Colors.accentText,
                         isAnimating: !reduceMotion
                     )
-                    Text("停麦并上屏")
+                    Text("停止并上屏")
                         .font(VoicePiTheme.Typography.subheadline.weight(.bold))
                 }
                 .foregroundStyle(VoicePiTheme.Colors.accentText)
                 .padding(.horizontal, 20)
                 .frame(height: 44)
                 .background(VoicePiTheme.Colors.accent, in: Capsule())
-                .shadow(
-                    color: VoicePiTheme.Colors.accent.opacity(0.28),
-                    radius: 10,
-                    x: 0,
-                    y: 4
-                )
             }
             .buttonStyle(.plain)
 
@@ -347,7 +322,7 @@ struct VoiceOverlayDeckView: View {
                 ProgressView()
                     .tint(VoicePiTheme.Colors.accentText)
                     .controlSize(.small)
-                Text(phase == .refining ? "精炼处理中…" : "正在结束转写…")
+                Text(phase == .refining ? "润色中…" : "整理中…")
                     .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
             }
             .foregroundStyle(VoicePiTheme.Colors.accentText)
@@ -409,30 +384,30 @@ struct VoiceOverlayDeckView: View {
     private func statusHeaderTitle(for phase: VoicePiSessionPhase) -> String {
         switch phase {
         case .recording:
-            return "流式聆听中 · \(bridge.providerShortName) · \(bridge.formattedElapsedDuration)"
+            return "聆听中 · \(bridge.providerShortName) · \(bridge.formattedElapsedDuration)"
         case .finalizing:
-            return "正在收敛转写 · \(bridge.providerShortName)"
+            return "整理中 · \(bridge.providerShortName)"
         case .refining:
-            return "正在按「\(bridge.activeProfileTitle)」精炼…"
+            return "润色中 · \(bridge.activeProfileTitle)"
         case .refinementFailed:
-            return "精炼失败 · 原文已保留"
+            return "润色失败 · 原文已保留"
         case .failed:
             return bridge.preservedPartialTextOnFailure != nil
-                ? "录音中断 · 已保留部分转写"
-                : "语音识别异常"
+                ? "录音中断 · 已保留部分文本"
+                : "识别出错"
         case .standby:
-            return "后台保活就绪 · 0 跳转"
+            return "已就绪"
         case .readyToCommit:
             return "正在上屏…"
         case .inactive:
-            return "后台保活未开启"
+            return "后台语音未开启"
         }
     }
 
     private func previewBodyText(for phase: VoicePiSessionPhase) -> String {
         switch phase {
         case .failed:
-            return bridge.sessionSnapshot.errorMessage ?? "语音识别遇到错误，请重试或返回键盘"
+            return bridge.sessionSnapshot.errorMessage ?? "语音识别出错，请重试或返回键盘"
         case .recording, .finalizing, .refining, .readyToCommit:
             if !bridge.sessionSnapshot.partialText.isEmpty {
                 return bridge.sessionSnapshot.partialText
@@ -440,11 +415,11 @@ struct VoiceOverlayDeckView: View {
             if !bridge.sessionSnapshot.rawText.isEmpty {
                 return bridge.sessionSnapshot.rawText
             }
-            return "请开始说话，内容将实时流式预览…"
+            return "请开始说话…"
         case .standby:
-            return "后台会话已就绪，点击下方按钮立即 0 跳转口述"
+            return "点按下方按钮即可直接说话"
         case .inactive:
-            return "点击下方按钮唤醒后台保活会话"
+            return "点按下方按钮唤醒后台语音"
         case .refinementFailed:
             return bridge.sessionSnapshot.rawText
         }
@@ -453,19 +428,19 @@ struct VoiceOverlayDeckView: View {
     private func stageSubtitle(for phase: VoicePiSessionPhase) -> String {
         switch phase {
         case .recording:
-            return "上屏后自动切回中/英/希腊键盘"
+            return "说完点按即可上屏"
         case .refining:
-            return "点上方「Use Raw」可直接用原文上屏"
+            return "可点上方「用原文」直接上屏"
         case .refinementFailed:
-            return "未静默插入原文，可选择用原文上屏或重试"
+            return "原文已保留，可直接使用或重试"
         case .finalizing:
-            return "正在等待最终转写结果…"
+            return "正在生成最终文本…"
         case .failed:
             return bridge.preservedPartialTextOnFailure != nil
-                ? "已保留部分识别内容，可点上方「用原文上屏」"
-                : "可点击重试或切回打字键盘"
+                ? "已保留部分内容，可点上方「用原文上屏」"
+                : "可点按重试或切回打字键盘"
         case .standby, .readyToCommit, .inactive:
-            return "0 跳转后台会话 · 全程不离开当前应用"
+            return "点按开始说话"
         }
     }
 }

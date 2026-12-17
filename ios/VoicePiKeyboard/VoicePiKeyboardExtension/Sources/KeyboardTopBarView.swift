@@ -56,7 +56,7 @@ struct KeyboardTopBarView: View {
 
             Spacer(minLength: VoicePiTheme.Layout.space1)
 
-            Text(bridge.hasLexiconHit ? "SharedLexicon 命中" : "点选或空格上屏")
+            Text(bridge.hasLexiconHit ? "词库推荐" : "点选或空格上屏")
                 .font(VoicePiTheme.Typography.caption)
                 .foregroundStyle(VoicePiTheme.Colors.textTertiary)
                 .lineLimit(1)
@@ -247,7 +247,7 @@ struct KeyboardTopBarView: View {
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
 
-                Text(bridge.isWarmAlive ? "保活就绪" : "待唤醒")
+                Text(bridge.isWarmAlive ? "就绪" : "待唤醒")
                     .font(VoicePiTheme.Typography.caption)
                     .foregroundStyle(bridge.isWarmAlive ? VoicePiTheme.Colors.live : VoicePiTheme.Colors.textSecondary)
                     .lineLimit(1)
@@ -321,12 +321,6 @@ private struct VoiceMicCapsuleButton: View {
             .background(
                 isWarmAlive ? VoicePiTheme.Colors.accent : VoicePiTheme.Colors.accentSoft,
                 in: Capsule()
-            )
-            .shadow(
-                color: isWarmAlive ? VoicePiTheme.Colors.accent.opacity(0.24) : .clear,
-                radius: 6,
-                x: 0,
-                y: 2
             )
             .frame(minHeight: VoicePiTheme.Layout.touchMin)
             .contentShape(Rectangle())

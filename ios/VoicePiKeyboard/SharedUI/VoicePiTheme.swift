@@ -373,14 +373,15 @@ public enum VoicePiTheme {
         // Page & component metrics
         public static let pageMargin: CGFloat = 20
         public static let sectionGap: CGFloat = 20
+        public static let sectionSpacing: CGFloat = 28
         public static let cardPadding: CGFloat = 20
         public static let rowMinHeight: CGFloat = 60
         public static let primaryButtonHeight: CGFloat = 50
 
         // Concentric corner radii
-        public static let heroRadius: CGFloat = 26
-        public static let cardRadius: CGFloat = 22
-        public static let rowRadius: CGFloat = 16
+        public static let heroRadius: CGFloat = 24
+        public static let cardRadius: CGFloat = 16
+        public static let rowRadius: CGFloat = 14
         public static let keyRadius: CGFloat = 9
         public static let pillRadius: CGFloat = 999
 

@@ -6,35 +6,31 @@ import VoicePiCore
 public enum VoicePiAppTab: String, CaseIterable, VoicePiTabItem {
     case session
     case profiles
-    case history
     case settings
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .session: return "会话"
+        case .session: return "语音"
         case .profiles: return "模板"
-        case .history: return "记录"
         case .settings: return "设置"
         }
     }
 
     public var systemImage: String {
         switch self {
-        case .session: return "waveform.circle"
-        case .profiles: return "square.stack.3d.up"
-        case .history: return "clock"
-        case .settings: return "slider.horizontal.3"
+        case .session: return "waveform"
+        case .profiles: return "square.stack"
+        case .settings: return "gearshape"
         }
     }
 
     public var activeSystemImage: String {
         switch self {
-        case .session: return "waveform.circle.fill"
-        case .profiles: return "square.stack.3d.up.fill"
-        case .history: return "clock.fill"
-        case .settings: return "slider.horizontal.3"
+        case .session: return "waveform"
+        case .profiles: return "square.stack.fill"
+        case .settings: return "gearshape.fill"
         }
     }
 }
@@ -44,7 +40,7 @@ public enum VoicePiAppTab: String, CaseIterable, VoicePiTabItem {
 public extension ASRProvider {
     var shortTitle: String {
         switch self {
-        case .aliyun: return "阿里云实时"
+        case .aliyun: return "阿里云"
         case .volcengine: return "火山引擎"
         case .openAICompatible: return "OpenAI"
         }
@@ -52,17 +48,17 @@ public extension ASRProvider {
 
     var pipelineLabel: String {
         switch self {
-        case .aliyun: return "阿里云实时 ASR"
-        case .volcengine: return "火山实时 ASR"
-        case .openAICompatible: return "OpenAI 批量 ASR"
+        case .aliyun: return "阿里云实时"
+        case .volcengine: return "火山实时"
+        case .openAICompatible: return "OpenAI"
         }
     }
 
     var streamingDescription: String {
         switch self {
-        case .aliyun: return "DashScope · 流式边说边出字"
-        case .volcengine: return "火山大模型 · 流式边说边出字"
-        case .openAICompatible: return "OpenAI Compatible · 批量兜底转写"
+        case .aliyun: return "DashScope 流式识别"
+        case .volcengine: return "火山大模型流式识别"
+        case .openAICompatible: return "OpenAI 兼容接口"
         }
     }
 

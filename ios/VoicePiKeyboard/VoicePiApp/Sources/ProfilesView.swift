@@ -1,367 +1,293 @@
 import SwiftUI
 import VoicePiCore
 
-/// Tab 2 · Prompt Profiles ("模板") — mirrors `app-profiles.html` with 5 keyboard slots
-/// plus an unlimited profile library.
+/// Tab 2 · Prompt Profiles ("模板") — single deduplicated native `.insetGrouped` list:
+/// Section 1: Keyboard quick slots (up to 5 pinned, tap to activate)
+/// Section 2: Remaining unassigned library profiles (only shown when non-empty)
 struct ProfilesView: View {
     let appState: AppState
 
     @State private var editorContext: ProfileEditorContext?
     @State private var slotPickerTargetSlot: Int?
     @State private var profilePendingSlotReplacement: PromptProfile?
-    @State private var isManagingLibrary = false
 
-    private struct KeyboardSlotItem: Identifiable {
-        let index: Int
-        let profile: PromptProfile?
-        var id: Int { index }
+    private struct PinnedSlotRowItem: Identifiable {
+        let slotIndex: Int
+        let profile: PromptProfile
+        var id: String { "\(slotIndex)-\(profile.id)" }
+    }
+
+    private var pinnedSlots: [PinnedSlotRowItem] {
+        appState.config.keyboardActiveProfiles.compactMap { item in
+            guard let profile = item.profile else { return nil }
+            return PinnedSlotRowItem(slotIndex: item.index, profile: profile)
+        }
+    }
+
+    private var unassignedProfiles: [PromptProfile] {
+        appState.config.profiles.filter { appState.slotIndex(for: $0.id) == nil }
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: VoicePiTheme.Layout.sectionGap) {
-                headerBar
-                keyboardSlotsSection
-                librarySection
+        NavigationStack {
+            List {
+                pinnedSlotsSection
+
+                if !unassignedProfiles.isEmpty {
+                    otherProfilesSection
+                }
             }
-            .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
-            .padding(.top, VoicePiTheme.Layout.space3)
-            .padding(.bottom, VoicePiTheme.Layout.space5)
-        }
-        .scrollIndicators(.hidden)
-        .background(VoicePiTheme.Colors.bg.ignoresSafeArea())
-        .sheet(item: $editorContext) { context in
-            ProfileEditorSheet(appState: appState, context: context)
-        }
-        .sheet(item: Binding(
-            get: { slotPickerTargetSlot.map { SlotSheetTarget(slotIndex: $0) } },
-            set: { slotPickerTargetSlot = $0?.slotIndex }
-        )) { target in
-            AssignToSlotPickerSheet(appState: appState, slotIndex: target.slotIndex) {
-                editorContext = ProfileEditorContext(profile: nil, preselectedSlotIndex: target.slotIndex)
-            }
-        }
-        .confirmationDialog(
-            "选择要替换的键盘快捷槽位",
-            isPresented: Binding(
-                get: { profilePendingSlotReplacement != nil },
-                set: { if !$0 { profilePendingSlotReplacement = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let profile = profilePendingSlotReplacement {
-                ForEach(0..<5, id: \.self) { slotIdx in
-                    let currentName = appState.config.keyboardActiveProfiles[slotIdx].profile?.title ?? "空槽位"
-                    Button("槽位 \(slotIdx + 1)（当前：\(currentName)）") {
-                        appState.assignProfile(id: profile.id, toSlot: slotIdx)
-                        profilePendingSlotReplacement = nil
+            .listStyle(.insetGrouped)
+            .voicePiGroupedListCanvas()
+            .navigationTitle("模板")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        editorContext = ProfileEditorContext(
+                            profile: nil,
+                            preselectedSlotIndex: appState.firstEmptySlotIndex()
+                        )
+                    } label: {
+                        Image(systemName: "plus")
                     }
+                    .accessibilityLabel("新建模板")
                 }
             }
-            Button("取消", role: .cancel) {
-                profilePendingSlotReplacement = nil
+            .sheet(item: $editorContext) { context in
+                ProfileEditorSheet(appState: appState, context: context)
             }
-        }
-    }
-
-    // MARK: - Header
-
-    private var headerBar: some View {
-        HStack(alignment: .center, spacing: VoicePiTheme.Layout.space3) {
-            Text("模板")
-                .font(VoicePiTheme.Typography.largeTitle)
-                .foregroundStyle(VoicePiTheme.Colors.text)
-                .accessibilityAddTraits(.isHeader)
-
-            Spacer(minLength: VoicePiTheme.Layout.space2)
-
-            Button {
-                editorContext = ProfileEditorContext(
-                    profile: nil,
-                    preselectedSlotIndex: appState.firstEmptySlotIndex()
-                )
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(VoicePiTheme.Typography.caption.weight(.bold))
-                    Text("新建模板")
-                        .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
+            .sheet(item: Binding(
+                get: { slotPickerTargetSlot.map { SlotSheetTarget(slotIndex: $0) } },
+                set: { slotPickerTargetSlot = $0?.slotIndex }
+            )) { target in
+                AssignToSlotPickerSheet(appState: appState, slotIndex: target.slotIndex) {
+                    editorContext = ProfileEditorContext(profile: nil, preselectedSlotIndex: target.slotIndex)
                 }
-                .foregroundStyle(VoicePiTheme.Colors.accentText)
-                .padding(.horizontal, 15)
-                .frame(minHeight: VoicePiTheme.Layout.touchMin)
-                .background(VoicePiTheme.Colors.accent, in: Capsule())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("新建语音精炼模板")
-        }
-        .padding(.top, VoicePiTheme.Layout.space1)
-    }
-
-    // MARK: - Section 1: 5 Keyboard Active Slots
-
-    private var keyboardSlotsSection: some View {
-        let slots = appState.config.keyboardActiveProfiles.map {
-            KeyboardSlotItem(index: $0.index, profile: $0.profile)
-        }
-
-        return VStack(alignment: .leading, spacing: 10) {
-            VoicePiSectionHeader(
-                "键盘快捷槽位（5 位置）",
-                trailingText: "已占 \(appState.occupiedKeyboardSlotCount) / 5"
-            )
-
-            VoicePiCard(padding: 0) {
-                VStack(spacing: 0) {
-                    ForEach(slots) { item in
-                        if item.index > 0 {
-                            Divider()
-                                .overlay(VoicePiTheme.Colors.separator)
-                        }
-                        if let profile = item.profile {
-                            occupiedSlotRow(slotIndex: item.index, profile: profile)
-                        } else {
-                            emptySlotRow(slotIndex: item.index)
+            .confirmationDialog(
+                "选择要替换的键盘槽位",
+                isPresented: Binding(
+                    get: { profilePendingSlotReplacement != nil },
+                    set: { if !$0 { profilePendingSlotReplacement = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let profile = profilePendingSlotReplacement {
+                    ForEach(0..<5, id: \.self) { slotIdx in
+                        let currentName = appState.config.keyboardActiveProfiles[slotIdx].profile?.title ?? "空槽位"
+                        Button("槽位 \(slotIdx + 1)（\(currentName)）") {
+                            appState.assignProfile(id: profile.id, toSlot: slotIdx)
+                            profilePendingSlotReplacement = nil
                         }
                     }
                 }
+                Button("取消", role: .cancel) {
+                    profilePendingSlotReplacement = nil
+                }
             }
         }
     }
 
-    private func occupiedSlotRow(slotIndex: Int, profile: PromptProfile) -> some View {
-        let isSelected = slotIndex == appState.config.selectedKeyboardActiveIndex
+    // MARK: - Section 1: Keyboard Quick Slots
 
-        return HStack(spacing: 14) {
-            Button {
-                appState.selectActiveSlot(slotIndex)
-            } label: {
-                HStack(spacing: 14) {
-                    slotNumberBadge(slotIndex + 1, isInUse: isSelected, isEmpty: false)
+    private var pinnedSlotsSection: some View {
+        Section {
+            ForEach(pinnedSlots) { item in
+                let isSelected = item.slotIndex == appState.config.selectedKeyboardActiveIndex
+                Button {
+                    appState.selectActiveSlot(item.slotIndex)
+                } label: {
+                    HStack(spacing: 14) {
+                        Text("\(item.slotIndex + 1)")
+                            .font(VoicePiTheme.Typography.tabularMono)
+                            .foregroundStyle(isSelected ? VoicePiTheme.Colors.accent : VoicePiTheme.Colors.textTertiary)
+                            .frame(width: 22, alignment: .center)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 7) {
-                            Text(profile.title)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.profile.title)
                                 .font(VoicePiTheme.Typography.headline)
                                 .foregroundStyle(VoicePiTheme.Colors.text)
                                 .lineLimit(1)
 
-                            if isSelected {
-                                Text("使用中")
-                                    .font(VoicePiTheme.Typography.caption)
-                                    .foregroundStyle(VoicePiTheme.Colors.accent)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3)
-                                    .background(VoicePiTheme.Colors.accentSoft, in: Capsule())
+                            if !item.profile.promptBody.isEmpty {
+                                Text(item.profile.promptBody)
+                                    .font(VoicePiTheme.Typography.caption.weight(.regular))
+                                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+                                    .lineLimit(1)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                        Text(profile.promptBody)
-                            .font(VoicePiTheme.Typography.caption.weight(.regular))
-                            .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("槽位 \(slotIndex + 1)，\(profile.title)\(isSelected ? "，使用中" : "")")
-
-            Menu {
-                Button {
-                    appState.selectActiveSlot(slotIndex)
-                } label: {
-                    Label("设为当前使用", systemImage: "checkmark.circle")
-                }
-                Button {
-                    editorContext = ProfileEditorContext(profile: profile, preselectedSlotIndex: slotIndex)
-                } label: {
-                    Label("编辑模板", systemImage: "pencil")
-                }
-                Button {
-                    slotPickerTargetSlot = slotIndex
-                } label: {
-                    Label("更换槽位模板", systemImage: "arrow.left.arrow.right")
-                }
-                Button(role: .destructive) {
-                    appState.removeProfileFromSlot(slotIndex)
-                } label: {
-                    Label("移出键盘槽位", systemImage: "minus.circle")
-                }
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(VoicePiTheme.Colors.textTertiary)
-                    .frame(width: VoicePiTheme.Layout.touchMin, height: VoicePiTheme.Layout.touchMin)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("管理槽位 \(slotIndex + 1)")
-        }
-        .padding(.leading, 18)
-        .padding(.trailing, 8)
-        .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-    }
-
-    private func emptySlotRow(slotIndex: Int) -> some View {
-        Button {
-            slotPickerTargetSlot = slotIndex
-        } label: {
-            HStack(spacing: 14) {
-                slotNumberBadge(slotIndex + 1, isInUse: false, isEmpty: true)
-
-                Text("空槽位 · 从下方模板库指派")
-                    .font(VoicePiTheme.Typography.subheadline)
-                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text("添加")
-                    .font(VoicePiTheme.Typography.caption)
-                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(VoicePiTheme.Colors.fill, in: Capsule())
-            }
-            .padding(.horizontal, 18)
-            .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("为键盘空槽位 \(slotIndex + 1) 指派模板")
-    }
-
-    private func slotNumberBadge(_ number: Int, isInUse: Bool, isEmpty: Bool) -> some View {
-        Text("\(number)")
-            .font(VoicePiTheme.Typography.tabularMono)
-            .foregroundStyle(isInUse ? VoicePiTheme.Colors.accentText : VoicePiTheme.Colors.accent)
-            .frame(width: 34, height: 34)
-            .background(
-                isInUse ? VoicePiTheme.Colors.accent : VoicePiTheme.Colors.fill,
-                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-            )
-            .opacity(isEmpty ? 0.5 : 1.0)
-            .accessibilityHidden(true)
-    }
-
-    // MARK: - Section 2: Full Unlimited Profile Library
-
-    private var librarySection: some View {
-        let profiles = appState.config.profiles
-
-        return VStack(alignment: .leading, spacing: 10) {
-            VoicePiSectionHeader("全部模板库（共 \(profiles.count) 个）") {
-                Button {
-                    isManagingLibrary.toggle()
-                } label: {
-                    Text(isManagingLibrary ? "完成" : "管理")
-                        .font(VoicePiTheme.Typography.tabularCaption)
-                        .foregroundStyle(VoicePiTheme.Colors.accent)
-                        .frame(minWidth: VoicePiTheme.Layout.touchMin, minHeight: VoicePiTheme.Layout.touchMin, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            VoicePiCard(padding: 0) {
-                VStack(spacing: 0) {
-                    ForEach(Array(profiles.enumerated()), id: \.element.id) { idx, profile in
-                        if idx > 0 {
-                            Divider()
-                                .overlay(VoicePiTheme.Colors.separator)
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
+                                .foregroundStyle(VoicePiTheme.Colors.accent)
+                                .accessibilityHidden(true)
                         }
-                        libraryRow(profile)
                     }
-                }
-            }
-        }
-    }
-
-    private func libraryRow(_ profile: PromptProfile) -> some View {
-        let assignedSlot = appState.slotIndex(for: profile.id)
-
-        return HStack(spacing: 12) {
-            Button {
-                editorContext = ProfileEditorContext(profile: profile, preselectedSlotIndex: assignedSlot)
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(profile.title)
-                        .font(VoicePiTheme.Typography.headline)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
-                        .lineLimit(1)
-
-                    Text(profile.promptBody)
-                        .font(VoicePiTheme.Typography.caption.weight(.regular))
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        .lineLimit(2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 14)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if isManagingLibrary {
-                Button(role: .destructive) {
-                    appState.deleteProfile(id: profile.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(VoicePiTheme.Typography.subheadline)
-                        .foregroundStyle(VoicePiTheme.Colors.danger)
-                        .frame(width: VoicePiTheme.Layout.touchMin, height: VoicePiTheme.Layout.touchMin)
-                        .contentShape(Rectangle())
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(appState.config.profiles.count <= 1)
-                .opacity(appState.config.profiles.count <= 1 ? 0.35 : 1.0)
-                .accessibilityLabel("删除模板 \(profile.title)")
-            } else if let slot = assignedSlot {
-                Menu {
+                .voicePiGroupedRow()
+                .accessibilityLabel("\(item.profile.title)\(isSelected ? "，当前使用" : "")")
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button {
-                        editorContext = ProfileEditorContext(profile: profile, preselectedSlotIndex: slot)
+                        appState.removeProfileFromSlot(item.slotIndex)
+                    } label: {
+                        Label("移出", systemImage: "pin.slash")
+                    }
+                    .tint(VoicePiTheme.Colors.warning)
+
+                    Button {
+                        editorContext = ProfileEditorContext(
+                            profile: item.profile,
+                            preselectedSlotIndex: item.slotIndex
+                        )
+                    } label: {
+                        Label("编辑", systemImage: "pencil")
+                    }
+                    .tint(VoicePiTheme.Colors.accent)
+                }
+                .contextMenu {
+                    Button {
+                        appState.selectActiveSlot(item.slotIndex)
+                    } label: {
+                        Label("设为当前", systemImage: "checkmark.circle")
+                    }
+                    Button {
+                        editorContext = ProfileEditorContext(
+                            profile: item.profile,
+                            preselectedSlotIndex: item.slotIndex
+                        )
                     } label: {
                         Label("编辑模板", systemImage: "pencil")
                     }
                     Button {
-                        profilePendingSlotReplacement = profile
+                        appState.removeProfileFromSlot(item.slotIndex)
                     } label: {
-                        Label("更换所在槽位", systemImage: "arrow.left.arrow.right")
+                        Label("移出键盘快捷", systemImage: "pin.slash")
                     }
-                    Button(role: .destructive) {
-                        appState.removeProfileFromSlot(slot)
-                    } label: {
-                        Label("移出槽位 \(slot + 1)", systemImage: "minus.circle")
+                    if appState.config.profiles.count > 1 {
+                        Button(role: .destructive) {
+                            appState.deleteProfile(id: item.profile.id)
+                        } label: {
+                            Label("删除模板", systemImage: "trash")
+                        }
                     }
-                } label: {
-                    Text("槽位 \(slot + 1)")
-                        .font(VoicePiTheme.Typography.tabularCaption)
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(VoicePiTheme.Colors.fill, in: Capsule())
-                        .frame(minHeight: VoicePiTheme.Layout.touchMin)
                 }
-            } else {
+            }
+
+            if let emptySlot = appState.firstEmptySlotIndex() {
                 Button {
-                    if let emptySlot = appState.firstEmptySlotIndex() {
-                        appState.assignProfile(id: profile.id, toSlot: emptySlot)
+                    if unassignedProfiles.isEmpty {
+                        editorContext = ProfileEditorContext(profile: nil, preselectedSlotIndex: emptySlot)
                     } else {
-                        profilePendingSlotReplacement = profile
+                        slotPickerTargetSlot = emptySlot
                     }
                 } label: {
-                    Text("放入槽位")
-                        .font(VoicePiTheme.Typography.caption)
-                        .foregroundStyle(VoicePiTheme.Colors.accent)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(VoicePiTheme.Colors.accentSoft, in: Capsule())
-                        .frame(minHeight: VoicePiTheme.Layout.touchMin)
+                    HStack(spacing: 14) {
+                        Image(systemName: "plus")
+                            .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
+                            .foregroundStyle(VoicePiTheme.Colors.accent)
+                            .frame(width: 22, alignment: .center)
+
+                        Text("添加快捷模板")
+                            .font(VoicePiTheme.Typography.subheadline.weight(.medium))
+                            .foregroundStyle(VoicePiTheme.Colors.accent)
+                    }
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("将 \(profile.title) 放入键盘槽位")
+                .voicePiGroupedRow()
             }
+        } header: {
+            Text("键盘快捷 · \(appState.occupiedKeyboardSlotCount)/5")
+        } footer: {
+            Text("点按切换当前模板，左滑可编辑或移出快捷槽位。")
         }
-        .padding(.horizontal, 18)
-        .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
+    }
+
+    // MARK: - Section 2: Unassigned Library Profiles (Zero Duplication)
+
+    private var otherProfilesSection: some View {
+        Section {
+            ForEach(unassignedProfiles) { profile in
+                Button {
+                    editorContext = ProfileEditorContext(profile: profile, preselectedSlotIndex: nil)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(profile.title)
+                            .font(VoicePiTheme.Typography.headline)
+                            .foregroundStyle(VoicePiTheme.Colors.text)
+                            .lineLimit(1)
+
+                        if !profile.promptBody.isEmpty {
+                            Text(profile.promptBody)
+                                .font(VoicePiTheme.Typography.caption.weight(.regular))
+                                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .voicePiGroupedRow()
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    Button {
+                        pinProfileToKeyboard(profile)
+                    } label: {
+                        Label("快捷", systemImage: "pin")
+                    }
+                    .tint(VoicePiTheme.Colors.accent)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if appState.config.profiles.count > 1 {
+                        Button(role: .destructive) {
+                            appState.deleteProfile(id: profile.id)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                }
+                .contextMenu {
+                    Button {
+                        pinProfileToKeyboard(profile)
+                    } label: {
+                        Label("添加到键盘快捷", systemImage: "pin")
+                    }
+                    Button {
+                        editorContext = ProfileEditorContext(profile: profile, preselectedSlotIndex: nil)
+                    } label: {
+                        Label("编辑模板", systemImage: "pencil")
+                    }
+                    if appState.config.profiles.count > 1 {
+                        Button(role: .destructive) {
+                            appState.deleteProfile(id: profile.id)
+                        } label: {
+                            Label("删除模板", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("其他模板")
+        } footer: {
+            Text("右滑可加入键盘快捷，点按可编辑内容。")
+        }
+    }
+
+    private func pinProfileToKeyboard(_ profile: PromptProfile) {
+        if let emptySlot = appState.firstEmptySlotIndex() {
+            appState.assignProfile(id: profile.id, toSlot: emptySlot)
+        } else {
+            profilePendingSlotReplacement = profile
+        }
     }
 }
 
@@ -379,63 +305,52 @@ private struct AssignToSlotPickerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    private var candidates: [PromptProfile] {
+        appState.config.profiles.filter { appState.slotIndex(for: $0.id) == nil }
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoicePiTheme.Layout.space4) {
-                    VoicePiSectionHeader("选择模板放入键盘槽位 \(slotIndex + 1)")
-
-                    VoicePiCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(appState.config.profiles.enumerated()), id: \.element.id) { idx, profile in
-                                if idx > 0 {
-                                    Divider().overlay(VoicePiTheme.Colors.separator)
-                                }
-                                Button {
-                                    appState.assignProfile(id: profile.id, toSlot: slotIndex)
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(profile.title)
-                                                .font(VoicePiTheme.Typography.headline)
-                                                .foregroundStyle(VoicePiTheme.Colors.text)
-                                            Text(profile.promptBody)
-                                                .font(VoicePiTheme.Typography.caption.weight(.regular))
-                                                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                                                .lineLimit(1)
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                                        if let current = appState.slotIndex(for: profile.id) {
-                                            VoicePiPillBadge("槽位 \(current + 1)", style: .muted)
-                                        } else {
-                                            Image(systemName: "plus.circle.fill")
-                                                .foregroundStyle(VoicePiTheme.Colors.accent)
-                                        }
+            List {
+                if !candidates.isEmpty {
+                    Section("从模板库选择") {
+                        ForEach(candidates) { profile in
+                            Button {
+                                appState.assignProfile(id: profile.id, toSlot: slotIndex)
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(profile.title)
+                                        .font(VoicePiTheme.Typography.headline)
+                                        .foregroundStyle(VoicePiTheme.Colors.text)
+                                    if !profile.promptBody.isEmpty {
+                                        Text(profile.promptBody)
+                                            .font(VoicePiTheme.Typography.caption.weight(.regular))
+                                            .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+                                            .lineLimit(1)
                                     }
-                                    .padding(.horizontal, 18)
-                                    .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.vertical, 4)
                             }
+                            .voicePiGroupedRow()
                         }
                     }
+                }
 
+                Section {
                     Button {
                         dismiss()
                         onCreateNew()
                     } label: {
                         Label("新建模板并放入槽位 \(slotIndex + 1)", systemImage: "plus")
+                            .foregroundStyle(VoicePiTheme.Colors.accent)
                     }
-                    .buttonStyle(VoicePiPrimaryButtonStyle(fullWidth: true))
+                    .voicePiGroupedRow()
                 }
-                .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
-                .padding(.vertical, VoicePiTheme.Layout.space4)
             }
-            .background(VoicePiTheme.Colors.bg.ignoresSafeArea())
-            .navigationTitle("指派键盘槽位 \(slotIndex + 1)")
+            .listStyle(.insetGrouped)
+            .voicePiGroupedListCanvas()
+            .navigationTitle("添加到槽位 \(slotIndex + 1)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

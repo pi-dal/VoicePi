@@ -15,6 +15,7 @@ public final class AppState {
     // MARK: Navigation & Presentation
 
     public var selectedTab: VoicePiAppTab = .session
+    public var showHistoryDestination: Bool = false
     public var showOnboardingSheet: Bool = false
     public var showReturnToPreviousAppBanner: Bool = false
     public var hasCompletedOnboarding: Bool
@@ -132,8 +133,10 @@ public final class AppState {
     }
 
     public var pipelineSummaryText: String {
-        let refineLabel = config.refinementConfig.isEffectivelyActive ? "精炼开启" : "精炼关闭"
-        return "\(config.asrConfig.provider.pipelineLabel) · \(refineLabel)"
+        if config.refinementConfig.isEffectivelyActive {
+            return "\(config.asrConfig.provider.pipelineLabel) · 润色已开"
+        }
+        return config.asrConfig.provider.pipelineLabel
     }
 
     // MARK: - Persistence & Refresh
@@ -425,14 +428,21 @@ public final class AppState {
     #if DEBUG
     private func applyLaunchArgumentsIfNeeded(_ args: [String]) -> Bool {
         var requestedTab: VoicePiAppTab?
+        var requestedHistoryPush = false
         if let tabIdx = args.firstIndex(of: "--demo-tab"), tabIdx + 1 < args.count {
-            requestedTab = VoicePiAppTab(rawValue: args[tabIdx + 1].lowercased())
+            let raw = args[tabIdx + 1].lowercased()
+            if raw == "history" {
+                requestedTab = .session
+                requestedHistoryPush = true
+            } else {
+                requestedTab = VoicePiAppTab(rawValue: raw)
+            }
         }
         let demoWarmActive = args.contains("--demo-warm-active")
         let demoOnboarding = args.contains("--demo-onboarding")
         let demoReturnBanner = args.contains("--demo-return-banner")
 
-        guard requestedTab != nil || demoWarmActive || demoOnboarding || demoReturnBanner else {
+        guard requestedTab != nil || requestedHistoryPush || demoWarmActive || demoOnboarding || demoReturnBanner else {
             return false
         }
 
@@ -449,6 +459,7 @@ public final class AppState {
         if let requestedTab {
             selectedTab = requestedTab
         }
+        showHistoryDestination = requestedHistoryPush
         if demoWarmActive {
             sessionManager.applyDemoWarmActive(config: config)
         }

@@ -7,7 +7,7 @@ struct ProfileEditorContext: Identifiable {
     let preselectedSlotIndex: Int?
 }
 
-/// Modal editor for creating or modifying a `PromptProfile` and assigning it to one of the 5 keyboard slots.
+/// Native `.insetGrouped` modal editor for creating or editing a `PromptProfile`.
 struct ProfileEditorSheet: View {
     let appState: AppState
     let context: ProfileEditorContext
@@ -38,12 +38,12 @@ struct ProfileEditorSheet: View {
         ),
         PresetTemplate(
             id: "academic-en",
-            title: "中译英 · 学术表达",
+            title: "中译英 · 学术",
             prompt: "将中文口述准确翻译为地道、简洁的英文科研与技术表达，保留专业术语与符号。"
         ),
         PresetTemplate(
             id: "code-math",
-            title: "代码与公式口述",
+            title: "代码与公式",
             prompt: "保留驼峰命名、API 标识符及希腊字母与数学公式（如 α, λ, σ, Δ, ≤, →），整理标点。"
         ),
     ]
@@ -66,21 +66,67 @@ struct ProfileEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoicePiTheme.Layout.sectionGap) {
-                    nameAndPromptCard
-                    if !isEditingExisting {
-                        quickPresetsSection
-                    }
-                    slotAssignmentCard
-                    if isEditingExisting, appState.config.profiles.count > 1 {
-                        deleteButton
+            List {
+                Section("模板信息") {
+                    TextField("模板名称，如：日常润色", text: $title)
+                        .voicePiGroupedRow()
+
+                    TextField("润色指令（Prompt）…", text: $promptBody, axis: .vertical)
+                        .lineLimit(5...10)
+                        .voicePiGroupedRow()
+                }
+
+                if !isEditingExisting {
+                    Section("快速套用") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(Self.presets) { preset in
+                                    Button {
+                                        title = preset.title
+                                        promptBody = preset.prompt
+                                    } label: {
+                                        Text(preset.title)
+                                            .font(VoicePiTheme.Typography.caption)
+                                            .foregroundStyle(VoicePiTheme.Colors.accent)
+                                            .padding(.horizontal, 13)
+                                            .frame(minHeight: 36)
+                                            .background(VoicePiTheme.Colors.accentSoft, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .voicePiGroupedRow()
                     }
                 }
-                .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
-                .padding(.vertical, VoicePiTheme.Layout.space4)
+
+                Section {
+                    Picker("键盘快捷槽位", selection: $selectedSlotOption) {
+                        Text("仅存模板库").tag(-1)
+                        ForEach(0..<5, id: \.self) { idx in
+                            Text("槽位 \(idx + 1)").tag(idx)
+                        }
+                    }
+                    .voicePiGroupedRow()
+                } footer: {
+                    Text("放入快捷槽位后，可在键盘语音态直接点选切换。")
+                }
+
+                if isEditingExisting, appState.config.profiles.count > 1 {
+                    Section {
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Text("删除此模板")
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        .voicePiGroupedRow()
+                    }
+                }
             }
-            .background(VoicePiTheme.Colors.bg.ignoresSafeArea())
+            .listStyle(.insetGrouped)
+            .voicePiGroupedListCanvas()
             .navigationTitle(isEditingExisting ? "编辑模板" : "新建模板")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,110 +157,6 @@ struct ProfileEditorSheet: View {
         }
         .tint(VoicePiTheme.Colors.accent)
     }
-
-    // MARK: - Form Fields
-
-    private var nameAndPromptCard: some View {
-        VoicePiCard(padding: 18) {
-            VStack(alignment: .leading, spacing: VoicePiTheme.Layout.space4) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("模板名称")
-                        .font(VoicePiTheme.Typography.caption)
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-
-                    TextField("例如：日常润色 / 代码公式", text: $title)
-                        .font(VoicePiTheme.Typography.body)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 46)
-                        .background(
-                            VoicePiTheme.Colors.fill,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("LLM 精炼指令（Prompt）")
-                        .font(VoicePiTheme.Typography.caption)
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-
-                    TextEditor(text: $promptBody)
-                        .font(VoicePiTheme.Typography.body)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
-                        .scrollContentBackground(.hidden)
-                        .padding(10)
-                        .frame(minHeight: 132)
-                        .background(
-                            VoicePiTheme.Colors.fill,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                }
-            }
-        }
-    }
-
-    private var quickPresetsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VoicePiSectionHeader("快速套用常用模板")
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Self.presets) { preset in
-                        Button {
-                            title = preset.title
-                            promptBody = preset.prompt
-                        } label: {
-                            Text(preset.title)
-                                .font(VoicePiTheme.Typography.caption)
-                                .foregroundStyle(VoicePiTheme.Colors.accent)
-                                .padding(.horizontal, 13)
-                                .frame(minHeight: VoicePiTheme.Layout.touchMin)
-                                .background(VoicePiTheme.Colors.accentSoft, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-
-    private var slotAssignmentCard: some View {
-        VoicePiCard(padding: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("键盘快捷槽位")
-                        .font(VoicePiTheme.Typography.headline)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
-                    Text("在键盘语音态一键切换前 5 个常用模板")
-                        .font(VoicePiTheme.Typography.caption.weight(.regular))
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Picker("键盘快捷槽位", selection: $selectedSlotOption) {
-                    Text("仅存模板库").tag(-1)
-                    ForEach(0..<5, id: \.self) { idx in
-                        Text("槽位 \(idx + 1)").tag(idx)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-            }
-            .padding(.horizontal, 18)
-            .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-        }
-    }
-
-    private var deleteButton: some View {
-        Button(role: .destructive) {
-            showDeleteConfirm = true
-        } label: {
-            Label("删除此模板", systemImage: "trash")
-        }
-        .buttonStyle(VoicePiSoftButtonStyle(fullWidth: true, tint: VoicePiTheme.Colors.danger))
-    }
-
-    // MARK: - Save
 
     private func saveProfile() {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)

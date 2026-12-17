@@ -1,317 +1,376 @@
 import SwiftUI
 import VoicePiCore
 
-/// 4-card scrollable onboarding sheet in Sunny & Moonlight Native:
-/// 1. ASR API Key + Live Verification (Required) + Optional LLM Refinement toggle (default OFF until key entered)
-/// 2. Microphone Permission (transparently explaining system orange indicator during warm standby)
-/// 3. Enable VoicePi Keyboard + Allow Full Access (deep link to System Settings)
-/// 4. Control Center / Action Button `AudioRecordingIntent` zero-jump setup guide
+/// Focused 4-step paged onboarding sheet in Sunny & Moonlight Native:
+/// 1. ASR API Key (+ optional collapsible LLM refinement)
+/// 2. Microphone permission & orange-indicator transparency
+/// 3. Enable VoicePi keyboard + Allow Full Access
+/// 4. Control Center / Action Button quick wake-up
 struct OnboardingSheetView: View {
     @Bindable var appState: AppState
 
     @Environment(\.dismiss) private var dismiss
+    @State private var currentStep = 0
     @State private var showASRKey = false
     @State private var showRefinementKey = false
+    @State private var showOptionalRefinement = false
+
+    private let totalSteps = 4
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoicePiTheme.Layout.sectionGap) {
-                    heroHeader
-                    stepOneASRCard
-                    stepTwoMicrophoneCard
-                    stepThreeKeyboardCard
-                    stepFourControlCenterCard
-                    completeButton
+            VStack(spacing: 0) {
+                stepProgressBar
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: VoicePiTheme.Layout.sectionSpacing) {
+                        switch currentStep {
+                        case 0:
+                            stepASR
+                        case 1:
+                            stepMicrophone
+                        case 2:
+                            stepKeyboard
+                        default:
+                            stepControlCenter
+                        }
+                    }
+                    .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
+                    .padding(.top, 20)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
-                .padding(.vertical, VoicePiTheme.Layout.space4)
+                .scrollIndicators(.hidden)
+
+                bottomActionBar
             }
-            .scrollIndicators(.hidden)
             .background(VoicePiTheme.Colors.bg.ignoresSafeArea())
-            .navigationTitle("首次配置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("稍后设置") {
+                ToolbarItem(placement: .topBarLeading) {
+                    if currentStep > 0 {
+                        Button("上一步") {
+                            currentStep -= 1
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("稍后") {
                         appState.completeOnboarding()
                         dismiss()
                     }
+                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
                 }
             }
         }
         .tint(VoicePiTheme.Colors.accent)
     }
 
-    // MARK: - Hero Header
+    // MARK: - Progress Bar
 
-    private var heroHeader: some View {
-        HStack(spacing: 16) {
-            VoicePiAcousticRing(isActive: true, isRecording: false, size: 64)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("欢迎使用 VoicePi")
-                    .font(VoicePiTheme.Typography.title)
-                    .foregroundStyle(VoicePiTheme.Colors.text)
-                Text("完成 4 步即可在任意 App 内 0 跳转语音输入与四模打字")
-                    .font(VoicePiTheme.Typography.subheadline)
-                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+    private var stepProgressBar: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<totalSteps, id: \.self) { index in
+                Capsule()
+                    .fill(index <= currentStep ? VoicePiTheme.Colors.accent : VoicePiTheme.Colors.fillStrong)
+                    .frame(height: 4)
             }
         }
-        .padding(.top, VoicePiTheme.Layout.space1)
+        .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("第 \(currentStep + 1) 步，共 \(totalSteps) 步")
     }
 
-    // MARK: - Step 1: ASR Key (Required) + Optional LLM Refinement
+    // MARK: - Step 1: ASR Key
 
-    private var stepOneASRCard: some View {
-        VoicePiCard(padding: 22) {
-            VStack(alignment: .leading, spacing: 14) {
-                stepBadgeHeader(number: "1", title: "配置语音识别（必填）", trailing: asrBadge)
+    private var stepASR: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            stepHero(
+                icon: "waveform",
+                title: "连接语音识别",
+                subtitle: "选择识别服务商并填入 API Key，即可实时语音转写。"
+            )
 
-                Picker("ASR 服务商", selection: Binding(
-                    get: { appState.config.asrConfig.provider },
-                    set: { appState.switchASRProvider(to: $0) }
-                )) {
-                    Text(ASRProvider.aliyun.shortTitle).tag(ASRProvider.aliyun)
-                    Text(ASRProvider.volcengine.shortTitle).tag(ASRProvider.volcengine)
-                    Text(ASRProvider.openAICompatible.shortTitle).tag(ASRProvider.openAICompatible)
-                }
-                .pickerStyle(.segmented)
-
-                credentialInput(
-                    label: appState.config.asrConfig.provider == .volcengine ? "Access Token / API Key" : "ASR API Key",
-                    placeholder: "粘贴你的 API Key…",
-                    text: Binding(
-                        get: { appState.config.asrConfig.apiKey },
-                        set: {
-                            appState.config.asrConfig.apiKey = $0
-                            appState.persistConfig()
-                        }
-                    ),
-                    isSecret: true,
-                    isRevealed: $showASRKey
-                )
-
-                if appState.config.asrConfig.provider == .volcengine {
-                    credentialInput(
-                        label: "火山引擎 App ID",
-                        placeholder: "输入 App ID",
-                        text: Binding(
-                            get: { appState.config.asrConfig.volcengineAppID },
-                            set: {
-                                appState.config.asrConfig.volcengineAppID = $0
-                                appState.persistConfig()
-                            }
-                        ),
-                        isSecret: false,
-                        isRevealed: .constant(true)
-                    )
-                }
-
-                if case .failed(let error) = appState.asrVerification {
-                    Text(error.localizedDescription)
-                        .font(VoicePiTheme.Typography.caption)
-                        .foregroundStyle(VoicePiTheme.Colors.danger)
-                }
-
-                Button {
-                    Task { await appState.verifyASR() }
-                } label: {
-                    Label(
-                        appState.asrVerification.isVerifying ? "正在验证连接…" : "验证 ASR 连接",
-                        systemImage: "checkmark.shield"
-                    )
-                }
-                .buttonStyle(VoicePiSoftButtonStyle(fullWidth: true, height: 46))
-                .disabled(appState.asrVerification.isVerifying)
-
-                Divider().overlay(VoicePiTheme.Colors.separator)
-
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("LLM 文本精炼（可选）")
-                            .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
-                            .foregroundStyle(VoicePiTheme.Colors.text)
-                        Text("默认关闭，填入 Key 后自动去口头禅并按模板润色")
-                            .font(VoicePiTheme.Typography.caption.weight(.regular))
-                            .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+            VoicePiCard(padding: 18) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Picker("服务商", selection: Binding(
+                        get: { appState.config.asrConfig.provider },
+                        set: { appState.switchASRProvider(to: $0) }
+                    )) {
+                        Text(ASRProvider.aliyun.shortTitle).tag(ASRProvider.aliyun)
+                        Text(ASRProvider.volcengine.shortTitle).tag(ASRProvider.volcengine)
+                        Text(ASRProvider.openAICompatible.shortTitle).tag(ASRProvider.openAICompatible)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pickerStyle(.segmented)
 
-                    Toggle("LLM 文本精炼", isOn: Binding(
-                        get: { appState.config.refinementConfig.enabled },
-                        set: { enabled in
-                            appState.config.refinementConfig.enabled = enabled
-                            appState.persistConfig()
-                        }
-                    ))
-                    .labelsHidden()
-                    .tint(VoicePiTheme.Colors.accent)
-                }
-
-                if appState.config.refinementConfig.enabled {
                     credentialInput(
-                        label: "LLM API Key（OpenAI 兼容）",
-                        placeholder: "sk-...",
+                        label: appState.config.asrConfig.provider == .volcengine ? "Access Token" : "API Key",
+                        placeholder: "粘贴密钥…",
                         text: Binding(
-                            get: { appState.config.refinementConfig.apiKey },
+                            get: { appState.config.asrConfig.apiKey },
                             set: {
-                                appState.config.refinementConfig.apiKey = $0
+                                appState.config.asrConfig.apiKey = $0
                                 appState.persistConfig()
                             }
                         ),
                         isSecret: true,
-                        isRevealed: $showRefinementKey
+                        isRevealed: $showASRKey
                     )
 
-                    Button {
-                        Task { await appState.verifyRefinement() }
-                    } label: {
-                        Text(appState.refinementVerification.isVerifying ? "正在验证精炼接口…" : "验证精炼连接")
-                    }
-                    .buttonStyle(VoicePiSoftButtonStyle(fullWidth: true, height: 44))
-                    .disabled(appState.refinementVerification.isVerifying)
-                }
-            }
-        }
-    }
-
-    // MARK: - Step 2: Microphone Permission & Orange Indicator Transparency
-
-    private var stepTwoMicrophoneCard: some View {
-        VoicePiCard(padding: 22) {
-            VStack(alignment: .leading, spacing: 12) {
-                stepBadgeHeader(
-                    number: "2",
-                    title: "麦克风与待命橙点说明",
-                    trailing: VoicePiPillBadge(
-                        appState.diagnostics.microphone.label,
-                        style: appState.diagnostics.microphone == .granted ? .live : .warning
-                    )
-                )
-
-                Text("开启后台语音会话保活时，iOS 顶部状态栏会显示系统橙色麦克风指示点。")
-                    .font(VoicePiTheme.Typography.subheadline)
-                    .foregroundStyle(VoicePiTheme.Colors.text)
-
-                Text("待命期间 VoicePi 默认启用输入静音并丢弃所有音频帧，不会录制或上传任何声音；空闲 15 分钟（可调 5/15/30 分钟）自动释放会话，AirPods 听歌保持高清 A2DP 立体声。")
-                    .font(VoicePiTheme.Typography.caption.weight(.regular))
-                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                    .lineSpacing(3)
-
-                if appState.diagnostics.microphone != .granted {
-                    Button {
-                        if appState.diagnostics.microphone == .denied {
-                            appState.openSystemSettings()
-                        } else {
-                            Task { await appState.requestMicrophonePermission() }
-                        }
-                    } label: {
-                        Label(
-                            appState.diagnostics.microphone == .denied ? "前往系统设置开启麦克风" : "授权麦克风权限",
-                            systemImage: "mic.fill"
+                    if appState.config.asrConfig.provider == .volcengine {
+                        credentialInput(
+                            label: "App ID",
+                            placeholder: "输入火山引擎 App ID",
+                            text: Binding(
+                                get: { appState.config.asrConfig.volcengineAppID },
+                                set: {
+                                    appState.config.asrConfig.volcengineAppID = $0
+                                    appState.persistConfig()
+                                }
+                            ),
+                            isSecret: false,
+                            isRevealed: .constant(true)
                         )
                     }
-                    .buttonStyle(VoicePiSoftButtonStyle(fullWidth: true, height: 46))
+
+                    HStack {
+                        Button {
+                            Task { await appState.verifyASR() }
+                        } label: {
+                            Text(appState.asrVerification.isVerifying ? "校验中…" : "测试连接")
+                                .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
+                                .foregroundStyle(VoicePiTheme.Colors.accent)
+                                .frame(minHeight: VoicePiTheme.Layout.touchMin)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(appState.asrVerification.isVerifying)
+
+                        Spacer()
+
+                        verificationFeedback(appState.asrVerification)
+                    }
+
+                    if case .failed(let error) = appState.asrVerification {
+                        Text(error.localizedDescription)
+                            .font(VoicePiTheme.Typography.caption)
+                            .foregroundStyle(VoicePiTheme.Colors.danger)
+                    }
+                }
+            }
+
+            VoicePiCard(padding: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Button {
+                        showOptionalRefinement.toggle()
+                    } label: {
+                        HStack {
+                            Text("可选：配置文本润色（LLM）")
+                                .font(VoicePiTheme.Typography.subheadline.weight(.medium))
+                                .foregroundStyle(VoicePiTheme.Colors.text)
+                            Spacer()
+                            Image(systemName: showOptionalRefinement ? "chevron.up" : "chevron.down")
+                                .font(VoicePiTheme.Typography.caption)
+                                .foregroundStyle(VoicePiTheme.Colors.textTertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if showOptionalRefinement {
+                        Toggle("启用文本润色", isOn: Binding(
+                            get: { appState.config.refinementConfig.enabled },
+                            set: { enabled in
+                                appState.config.refinementConfig.enabled = enabled
+                                appState.persistConfig()
+                            }
+                        ))
+                        .tint(VoicePiTheme.Colors.accent)
+
+                        if appState.config.refinementConfig.enabled {
+                            credentialInput(
+                                label: "OpenAI 兼容 API Key",
+                                placeholder: "sk-...",
+                                text: Binding(
+                                    get: { appState.config.refinementConfig.apiKey },
+                                    set: {
+                                        appState.config.refinementConfig.apiKey = $0
+                                        appState.persistConfig()
+                                    }
+                                ),
+                                isSecret: true,
+                                isRevealed: $showRefinementKey
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    // MARK: - Step 3: Enable Keyboard + Allow Full Access
+    // MARK: - Step 2: Microphone Permission
 
-    private var stepThreeKeyboardCard: some View {
-        VoicePiCard(padding: 22) {
-            VStack(alignment: .leading, spacing: 12) {
-                stepBadgeHeader(
-                    number: "3",
-                    title: "启用键盘与「允许完全访问」",
-                    trailing: VoicePiPillBadge(
-                        appState.diagnostics.keyboardEnabled ? "已添加" : "待配置",
-                        style: appState.diagnostics.keyboardEnabled ? .live : .muted
-                    )
-                )
+    private var stepMicrophone: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            stepHero(
+                icon: "mic.fill",
+                title: "授权麦克风",
+                subtitle: "开启后台语音待命后，可在键盘内直接说话，无需切回主应用。"
+            )
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("1. 打开系统设置 → VoicePi → 键盘。")
-                    Text("2. 打开「VoicePi」键盘开关。")
-                    Text("3. 打开「允许完全访问」以启用 App Group 零跳转语音同步。")
+            VoicePiCard(padding: 20) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("关于状态栏橙色指示点")
+                        .font(VoicePiTheme.Typography.headline)
+                        .foregroundStyle(VoicePiTheme.Colors.text)
+
+                    Text("待命期间系统会显示橙色麦克风点，此时默认静音且丢弃所有音频帧，不会录音或上传；空闲超时（5 / 15 / 30 分钟）自动关闭，AirPods 听歌保持高清音质。")
+                        .font(VoicePiTheme.Typography.subheadline)
+                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+                        .lineSpacing(4)
+
+                    if appState.diagnostics.microphone == .granted {
+                        Label("已获得麦克风权限", systemImage: "checkmark.circle.fill")
+                            .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
+                            .foregroundStyle(VoicePiTheme.Colors.live)
+                            .padding(.top, 4)
+                    } else {
+                        Button {
+                            if appState.diagnostics.microphone == .denied {
+                                appState.openSystemSettings()
+                            } else {
+                                Task { await appState.requestMicrophonePermission() }
+                            }
+                        } label: {
+                            Label(
+                                appState.diagnostics.microphone == .denied ? "前往系统设置开启" : "立即授权麦克风",
+                                systemImage: "mic.fill"
+                            )
+                        }
+                        .buttonStyle(VoicePiSoftButtonStyle(fullWidth: true))
+                        .padding(.top, 4)
+                    }
                 }
-                .font(VoicePiTheme.Typography.subheadline)
-                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-
-                Button {
-                    appState.openSystemSettings()
-                } label: {
-                    Label("前往系统设置", systemImage: "gearshape.fill")
-                }
-                .buttonStyle(VoicePiSoftButtonStyle(fullWidth: true, height: 46))
             }
         }
     }
 
-    // MARK: - Step 4: Control Center / Action Button AudioRecordingIntent Guide
+    // MARK: - Step 3: Keyboard Setup
 
-    private var stepFourControlCenterCard: some View {
-        VoicePiCard(padding: 22) {
-            VStack(alignment: .leading, spacing: 12) {
-                stepBadgeHeader(
-                    number: "4",
-                    title: "控制中心 / 操作按钮 0 跳转",
-                    trailing: VoicePiPillBadge("iOS 18+", style: .accent)
-                )
+    private var stepKeyboard: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            stepHero(
+                icon: "keyboard",
+                title: "启用 VoicePi 键盘",
+                subtitle: "在系统设置中开启键盘并允许完全访问，即可随时语音输入。"
+            )
 
-                Text("把「VoicePi 后台语音会话」开关添加到控制中心、锁屏底部或 iPhone 操作按钮，即可通过 AudioRecordingIntent 静默点亮保活与灵动岛——连冷启动都不必切换 App。")
-                    .font(VoicePiTheme.Typography.subheadline)
+            VoicePiCard(padding: 20) {
+                VStack(alignment: .leading, spacing: 14) {
+                    numberedInstruction("1", "打开「系统设置 → VoicePi → 键盘」。")
+                    numberedInstruction("2", "开启「VoicePi」键盘。")
+                    numberedInstruction("3", "打开「允许完全访问」以同步后台语音。")
+
+                    Button {
+                        appState.openSystemSettings()
+                    } label: {
+                        Label("前往系统设置", systemImage: "gearshape")
+                    }
+                    .buttonStyle(VoicePiSoftButtonStyle(fullWidth: true))
+                    .padding(.top, 6)
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 4: Control Center Shortcut
+
+    private var stepControlCenter: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            stepHero(
+                icon: "sparkles",
+                title: "随时一键唤醒",
+                subtitle: "将 VoicePi 开关加入控制中心或操作按钮，连冷启动都不用切换应用。"
+            )
+
+            VoicePiCard(padding: 20) {
+                VStack(alignment: .leading, spacing: 14) {
+                    numberedInstruction("1", "右上角下拉打开「控制中心」，点按添加控制。")
+                    numberedInstruction("2", "搜索并添加「VoicePi 后台语音会话」。")
+                    numberedInstruction("3", "也可在「设置 → 操作按钮」绑定此开关。")
+                }
+            }
+        }
+    }
+
+    // MARK: - Bottom Bar
+
+    private var bottomActionBar: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(VoicePiTheme.Colors.separator)
+
+            Button {
+                if currentStep < totalSteps - 1 {
+                    currentStep += 1
+                } else {
+                    appState.completeOnboarding()
+                    dismiss()
+                }
+            } label: {
+                Text(currentStep < totalSteps - 1 ? "继续" : "开始使用 VoicePi")
+            }
+            .buttonStyle(VoicePiPrimaryButtonStyle(fullWidth: true))
+            .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
+            .padding(.vertical, 14)
+        }
+        .background(VoicePiTheme.Colors.bg)
+    }
+
+    // MARK: - Helpers
+
+    private func stepHero(icon: String, title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VoicePiAcousticRing(isActive: true, isRecording: false, size: 56, systemImage: icon)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(VoicePiTheme.Typography.largeTitle)
+                    .foregroundStyle(VoicePiTheme.Colors.text)
+
+                Text(subtitle)
+                    .font(VoicePiTheme.Typography.body)
                     .foregroundStyle(VoicePiTheme.Colors.textSecondary)
                     .lineSpacing(3)
             }
         }
     }
 
-    private var completeButton: some View {
-        Button {
-            appState.completeOnboarding()
-            dismiss()
-        } label: {
-            Text("开始使用 VoicePi")
-        }
-        .buttonStyle(VoicePiPrimaryButtonStyle(fullWidth: true))
-    }
-
-    // MARK: - Subcomponents
-
-    private var asrBadge: VoicePiPillBadge {
-        switch appState.asrVerification {
-        case .verified, .configured:
-            return VoicePiPillBadge("已校验", style: .live)
-        case .verifying:
-            return VoicePiPillBadge("校验中", style: .warning)
-        case .failed:
-            return VoicePiPillBadge("需检查", style: .danger)
-        case .unverified:
-            return VoicePiPillBadge(
-                appState.config.asrConfig.isConfigured(for: appState.config.asrConfig.provider) ? "已填写" : "必填",
-                style: .accent
-            )
-        }
-    }
-
-    private func stepBadgeHeader(number: String, title: String, trailing: VoicePiPillBadge) -> some View {
-        HStack(spacing: 10) {
+    private func numberedInstruction(_ number: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(number)
                 .font(VoicePiTheme.Typography.tabularMono)
-                .foregroundStyle(VoicePiTheme.Colors.accentText)
-                .frame(width: 28, height: 28)
-                .background(VoicePiTheme.Colors.accent, in: Circle())
-                .accessibilityHidden(true)
-
-            Text(title)
-                .font(VoicePiTheme.Typography.headline)
+                .foregroundStyle(VoicePiTheme.Colors.accent)
+            Text(text)
+                .font(VoicePiTheme.Typography.body)
                 .foregroundStyle(VoicePiTheme.Colors.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 
-            trailing
+    @ViewBuilder
+    private func verificationFeedback(_ state: VerificationState) -> some View {
+        switch state {
+        case .verified, .configured:
+            Label("已校验", systemImage: "checkmark.circle.fill")
+                .font(VoicePiTheme.Typography.caption)
+                .foregroundStyle(VoicePiTheme.Colors.live)
+        case .verifying:
+            ProgressView().controlSize(.small)
+        case .failed:
+            Label("需检查", systemImage: "exclamationmark.circle.fill")
+                .font(VoicePiTheme.Typography.caption)
+                .foregroundStyle(VoicePiTheme.Colors.danger)
+        case .unverified:
+            EmptyView()
         }
     }
 
@@ -322,7 +381,7 @@ struct OnboardingSheetView: View {
         isSecret: Bool,
         isRevealed: Binding<Bool>
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(VoicePiTheme.Typography.caption)
                 .foregroundStyle(VoicePiTheme.Colors.textSecondary)
@@ -335,7 +394,7 @@ struct OnboardingSheetView: View {
                         SecureField(placeholder, text: text)
                     }
                 }
-                .font(VoicePiTheme.Typography.subheadline)
+                .font(VoicePiTheme.Typography.body)
                 .foregroundStyle(VoicePiTheme.Colors.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

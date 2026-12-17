@@ -128,8 +128,8 @@ final class AppStateWorkflowTests: XCTestCase {
         XCTAssertFalse(harness.appState.showReturnToPreviousAppBanner)
         XCTAssertEqual(harness.sessionManager.snapshot.phase, .inactive)
 
-        // Tapping Live Activity (voicepi://session) focuses Session Hub without raising cold-start banner.
-        harness.appState.selectedTab = .history
+        // Tapping Live Activity (voicepi://session) focuses Voice Hub without raising cold-start banner.
+        harness.appState.selectedTab = .profiles
         let focusURL = try XCTUnwrap(URL(string: "voicepi://session"))
         harness.appState.handleIncomingURL(focusURL)
         XCTAssertEqual(harness.appState.selectedTab, .session)

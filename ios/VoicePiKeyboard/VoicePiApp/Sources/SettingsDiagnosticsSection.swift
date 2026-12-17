@@ -1,307 +1,197 @@
 import SwiftUI
 import VoicePiCore
 
-/// Four-Mode Keyboard preferences & Permission Health Diagnostics sections embedded in `SettingsView`.
-struct SettingsDiagnosticsSection: View {
+// MARK: - Detail 3: Four-Mode Keyboard Preferences
+
+struct KeyboardPreferencesDetailView: View {
     @Bindable var appState: AppState
 
-    @State private var showControlCenterGuide = false
-
     var body: some View {
-        VStack(alignment: .leading, spacing: VoicePiTheme.Layout.sectionGap) {
-            keyboardPreferencesSection
-            diagnosticsSection
-        }
-    }
-
-    // MARK: - Four-Mode Keyboard Preferences
-
-    private var keyboardPreferencesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VoicePiSectionHeader("四模键盘偏好")
-
-            VoicePiCard(padding: 0) {
-                VStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("希腊字母键位")
-                                .font(VoicePiTheme.Typography.headline)
-                                .foregroundStyle(VoicePiTheme.Colors.text)
-                            Text("音译 QWERTY（A→α, L→λ）或字母表顺序")
-                                .font(VoicePiTheme.Typography.caption.weight(.regular))
-                                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Picker("希腊字母键位", selection: Binding(
-                            get: { appState.config.keyboardPreferences.greekLayoutStyle },
-                            set: { style in
-                                appState.config.keyboardPreferences.greekLayoutStyle = style
-                                appState.persistConfig()
-                            }
-                        )) {
-                            ForEach(GreekLayoutStyle.allCases) { style in
-                                Text(style.chineseTitle).tag(style)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .tint(VoicePiTheme.Colors.accent)
+        List {
+            Section {
+                Picker("希腊字母键位", selection: Binding(
+                    get: { appState.config.keyboardPreferences.greekLayoutStyle },
+                    set: { style in
+                        appState.config.keyboardPreferences.greekLayoutStyle = style
+                        appState.persistConfig()
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-
-                    toggleRow(
-                        title: "SharedLexicon 语音词库置顶",
-                        subtitle: "中文拼音输入时优先推荐语音高频词汇",
-                        isOn: Binding(
-                            get: { appState.config.keyboardPreferences.lexiconBoostingEnabled },
-                            set: { enabled in
-                                appState.config.keyboardPreferences.lexiconBoostingEnabled = enabled
-                                appState.persistConfig()
-                            }
-                        )
-                    )
-
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-
-                    toggleRow(
-                        title: "按键触感反馈",
-                        subtitle: "敲击键帽与切换四模时提供轻量振动反馈",
-                        isOn: Binding(
-                            get: { appState.config.keyboardPreferences.hapticsEnabled },
-                            set: { enabled in
-                                appState.config.keyboardPreferences.hapticsEnabled = enabled
-                                appState.persistConfig()
-                            }
-                        )
-                    )
-
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-
-                    toggleRow(
-                        title: "单字后自动退出希腊模式",
-                        subtitle: "输入一个希腊字母后自动回到原先的中/英键盘",
-                        isOn: Binding(
-                            get: { appState.config.keyboardPreferences.autoRevertGreekAfterSingleChar },
-                            set: { enabled in
-                                appState.config.keyboardPreferences.autoRevertGreekAfterSingleChar = enabled
-                                appState.persistConfig()
-                            }
-                        )
-                    )
+                )) {
+                    ForEach(GreekLayoutStyle.allCases) { style in
+                        Text(style.chineseTitle).tag(style)
+                    }
                 }
+                .voicePiGroupedRow()
+
+                Toggle("单字后退出希腊模式", isOn: Binding(
+                    get: { appState.config.keyboardPreferences.autoRevertGreekAfterSingleChar },
+                    set: { enabled in
+                        appState.config.keyboardPreferences.autoRevertGreekAfterSingleChar = enabled
+                        appState.persistConfig()
+                    }
+                ))
+                .tint(VoicePiTheme.Colors.accent)
+                .voicePiGroupedRow()
+            } header: {
+                Text("希腊字母")
+            } footer: {
+                Text("音译布局按发音对应英文键位（如 A→α、L→λ）；开启单字退出后输入一个符号即自动切回原键盘。")
+            }
+
+            Section {
+                Toggle("语音词库置顶", isOn: Binding(
+                    get: { appState.config.keyboardPreferences.lexiconBoostingEnabled },
+                    set: { enabled in
+                        appState.config.keyboardPreferences.lexiconBoostingEnabled = enabled
+                        appState.persistConfig()
+                    }
+                ))
+                .tint(VoicePiTheme.Colors.accent)
+                .voicePiGroupedRow()
+
+                Toggle("按键触感反馈", isOn: Binding(
+                    get: { appState.config.keyboardPreferences.hapticsEnabled },
+                    set: { enabled in
+                        appState.config.keyboardPreferences.hapticsEnabled = enabled
+                        appState.persistConfig()
+                    }
+                ))
+                .tint(VoicePiTheme.Colors.accent)
+                .voicePiGroupedRow()
+            } header: {
+                Text("输入体验")
+            } footer: {
+                Text("语音词库会自动学习高频词汇，在拼音输入时优先候选。")
             }
         }
+        .listStyle(.insetGrouped)
+        .voicePiGroupedListCanvas()
+        .navigationTitle("四模键盘")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+    }
+}
+
+// MARK: - Detail 4: Permissions & Setup Guide
+
+struct PermissionsGuideDetailView: View {
+    @Bindable var appState: AppState
+
+    var body: some View {
+        List {
+            Section {
+                microphoneRow
+                keyboardRow
+                liveActivityRow
+            } header: {
+                Text("系统权限")
+            } footer: {
+                Text("开启键盘「允许完全访问」后，可在任意应用中直接触发后台语音输入。")
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    guideLine(index: "1", text: "从屏幕右上角下拉打开「控制中心」，点按添加控制。")
+                    guideLine(index: "2", text: "搜索并添加「VoicePi 后台语音会话」开关。")
+                    guideLine(index: "3", text: "也可在「设置 → 操作按钮」中绑定，随时一键静默开启。")
+                }
+                .padding(.vertical, 6)
+                .voicePiGroupedRow()
+            } header: {
+                Text("控制中心与操作按钮")
+            }
+
+            Section {
+                Button {
+                    appState.reopenOnboarding()
+                } label: {
+                    Label("重新打开首次配置", systemImage: "sparkles")
+                        .foregroundStyle(VoicePiTheme.Colors.accent)
+                }
+                .voicePiGroupedRow()
+            }
+        }
+        .listStyle(.insetGrouped)
+        .voicePiGroupedListCanvas()
+        .navigationTitle("权限与引导")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
 
-    // MARK: - Permission Health Diagnostics
-
-    private var diagnosticsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VoicePiSectionHeader("权限诊断与快捷唤醒") {
-                Text(appState.diagnostics.summaryLabel)
-                    .font(VoicePiTheme.Typography.tabularCaption)
+    private var microphoneRow: some View {
+        Button {
+            switch appState.diagnostics.microphone {
+            case .undetermined:
+                Task { await appState.requestMicrophonePermission() }
+            case .denied:
+                appState.openSystemSettings()
+            case .granted:
+                break
+            }
+        } label: {
+            LabeledContent("麦克风") {
+                Text(microphoneStatusLabel)
                     .foregroundStyle(
-                        appState.diagnostics.healthyCount == appState.diagnostics.totalCount
+                        appState.diagnostics.microphone == .granted
                             ? VoicePiTheme.Colors.live
                             : VoicePiTheme.Colors.warning
                     )
             }
+        }
+        .buttonStyle(.plain)
+        .voicePiGroupedRow()
+    }
 
-            VoicePiCard(padding: 0) {
-                VStack(spacing: 0) {
-                    microphoneRow
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-                    keyboardFullAccessRow
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-                    liveActivityRow
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-                    controlCenterGuideRow
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-                    reopenOnboardingRow
-                }
-            }
+    private var microphoneStatusLabel: String {
+        switch appState.diagnostics.microphone {
+        case .granted: return "已授权"
+        case .undetermined: return "申请授权"
+        case .denied: return "去设置开启"
         }
     }
 
-    private var microphoneRow: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("麦克风权限")
-                    .font(VoicePiTheme.Typography.headline)
-                    .foregroundStyle(VoicePiTheme.Colors.text)
-                Text("用于后台保活与 0 跳转语音采集")
-                    .font(VoicePiTheme.Typography.caption.weight(.regular))
-                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            switch appState.diagnostics.microphone {
-            case .granted:
-                VoicePiPillBadge("已授权", style: .live)
-            case .undetermined:
-                Button {
-                    Task { await appState.requestMicrophonePermission() }
-                } label: {
-                    VoicePiPillBadge("申请授权", style: .accent)
-                        .frame(minHeight: VoicePiTheme.Layout.touchMin)
-                }
-                .buttonStyle(.plain)
-            case .denied:
-                Button {
-                    appState.openSystemSettings()
-                } label: {
-                    VoicePiPillBadge("去设置开启", style: .warning)
-                        .frame(minHeight: VoicePiTheme.Layout.touchMin)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 18)
-        .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-    }
-
-    private var keyboardFullAccessRow: some View {
+    private var keyboardRow: some View {
         Button {
             appState.openSystemSettings()
         } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("VoicePi 键盘与完全访问")
-                        .font(VoicePiTheme.Typography.headline)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
-                    Text("设置 → 通用 → 键盘 → VoicePi → 开启「允许完全访问」")
-                        .font(VoicePiTheme.Typography.caption.weight(.regular))
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VoicePiPillBadge(
-                    appState.diagnostics.keyboardEnabled ? "已添加" : "去配置",
-                    style: appState.diagnostics.keyboardEnabled ? .live : .warning
-                )
+            LabeledContent("VoicePi 键盘") {
+                Text(appState.diagnostics.keyboardEnabled ? "已添加" : "去配置")
+                    .foregroundStyle(
+                        appState.diagnostics.keyboardEnabled
+                            ? VoicePiTheme.Colors.live
+                            : VoicePiTheme.Colors.warning
+                    )
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .voicePiGroupedRow()
     }
 
     private var liveActivityRow: some View {
         Button {
             appState.openSystemSettings()
         } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("实时活动（灵动岛）")
-                        .font(VoicePiTheme.Typography.headline)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
-                    Text("待命与录音状态在灵动岛和锁屏实时可见")
-                        .font(VoicePiTheme.Typography.caption.weight(.regular))
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VoicePiPillBadge(
-                    appState.diagnostics.liveActivitiesEnabled ? "已开启" : "已关闭",
-                    style: appState.diagnostics.liveActivitiesEnabled ? .live : .muted
-                )
+            LabeledContent("灵动岛实时活动") {
+                Text(appState.diagnostics.liveActivitiesEnabled ? "已开启" : "已关闭")
+                    .foregroundStyle(
+                        appState.diagnostics.liveActivitiesEnabled
+                            ? VoicePiTheme.Colors.live
+                            : VoicePiTheme.Colors.textSecondary
+                    )
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .voicePiGroupedRow()
     }
 
-    private var controlCenterGuideRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                showControlCenterGuide.toggle()
-            } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("控制中心 / 操作按钮 0 跳转指南")
-                            .font(VoicePiTheme.Typography.headline)
-                            .foregroundStyle(VoicePiTheme.Colors.text)
-                        Text("AudioRecordingIntent 静默开启后台保活")
-                            .font(VoicePiTheme.Typography.caption.weight(.regular))
-                            .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Image(systemName: showControlCenterGuide ? "chevron.up" : "chevron.down")
-                        .font(VoicePiTheme.Typography.caption)
-                        .foregroundStyle(VoicePiTheme.Colors.textTertiary)
-                        .frame(width: 28, height: 28)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if showControlCenterGuide {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("1. 从屏幕右上角下拉打开「控制中心」，长按空白处点「添加控制」。")
-                    Text("2. 搜索并添加「VoicePi 后台语音会话」开关。")
-                    Text("3. 也可在「系统设置 → 操作按钮 → 控制」中绑定此开关，实现连冷启动都 0 跳转。")
-                }
-                .font(VoicePiTheme.Typography.caption.weight(.regular))
+    private func guideLine(index: String, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(index)
+                .font(VoicePiTheme.Typography.tabularMono)
+                .foregroundStyle(VoicePiTheme.Colors.accent)
+            Text(text)
+                .font(VoicePiTheme.Typography.subheadline)
                 .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                .padding(.horizontal, 18)
-                .padding(.bottom, 16)
-            }
+                .lineSpacing(2)
         }
-    }
-
-    private var reopenOnboardingRow: some View {
-        Button {
-            appState.reopenOnboarding()
-        } label: {
-            HStack(spacing: 12) {
-                Label("重新打开首次配置引导", systemImage: "sparkles")
-                    .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(VoicePiTheme.Colors.accent)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "chevron.right")
-                    .font(VoicePiTheme.Typography.caption)
-                    .foregroundStyle(VoicePiTheme.Colors.textTertiary)
-            }
-            .padding(.horizontal, 18)
-            .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func toggleRow(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(VoicePiTheme.Typography.headline)
-                    .foregroundStyle(VoicePiTheme.Colors.text)
-                Text(subtitle)
-                    .font(VoicePiTheme.Typography.caption.weight(.regular))
-                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Toggle(title, isOn: isOn)
-                .labelsHidden()
-                .tint(VoicePiTheme.Colors.accent)
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
     }
 }

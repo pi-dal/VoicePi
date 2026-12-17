@@ -2,20 +2,21 @@ import SwiftUI
 
 // MARK: - Card Container
 
-/// Elevated rounded card in Sunny Parchment & Moonlight Obsidian.
+/// Clean flat elevated surface in Sunny Parchment & Moonlight Obsidian.
+/// Declares elevation through surface-vs-canvas luminance separation (no ghost border + heavy drop shadow).
 /// Pass `padding: 0` when hosting grouped list rows with custom dividers.
 public struct VoicePiCard<Content: View>: View {
     private let cornerRadius: CGFloat
     private let insets: EdgeInsets
     private let backgroundColor: Color
-    private let borderColor: Color
+    private let borderColor: Color?
     private let content: Content
 
     public init(
         cornerRadius: CGFloat = VoicePiTheme.Layout.cardRadius,
         padding: CGFloat = VoicePiTheme.Layout.cardPadding,
         backgroundColor: Color = VoicePiTheme.Colors.surface,
-        borderColor: Color = VoicePiTheme.Colors.separator,
+        borderColor: Color? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.cornerRadius = cornerRadius
@@ -29,7 +30,7 @@ public struct VoicePiCard<Content: View>: View {
         cornerRadius: CGFloat = VoicePiTheme.Layout.cardRadius,
         insets: EdgeInsets,
         backgroundColor: Color = VoicePiTheme.Colors.surface,
-        borderColor: Color = VoicePiTheme.Colors.separator,
+        borderColor: Color? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.cornerRadius = cornerRadius
@@ -45,13 +46,11 @@ public struct VoicePiCard<Content: View>: View {
             .padding(insets)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(backgroundColor, in: shape)
-            .overlay(shape.stroke(borderColor, lineWidth: 1))
-            .shadow(
-                color: VoicePiTheme.Shadow.cardColor,
-                radius: VoicePiTheme.Shadow.cardRadius,
-                x: 0,
-                y: VoicePiTheme.Shadow.cardY
-            )
+            .overlay {
+                if let borderColor {
+                    shape.stroke(borderColor, lineWidth: 0.75)
+                }
+            }
     }
 }
 
@@ -222,26 +221,14 @@ public struct VoicePiAcousticRing: View {
 
             Circle()
                 .fill(isActive ? VoicePiTheme.Colors.accentSoft : VoicePiTheme.Colors.fill)
-                .overlay(
-                    Circle().stroke(
-                        isActive ? activeColor.opacity(0.28) : VoicePiTheme.Colors.separator,
-                        lineWidth: 1.5
-                    )
-                )
                 .frame(width: size, height: size)
 
             Circle()
                 .fill(coreFill)
                 .frame(width: coreSize, height: coreSize)
-                .shadow(
-                    color: isActive ? activeColor.opacity(0.26) : .clear,
-                    radius: 8,
-                    x: 0,
-                    y: 4
-                )
                 .overlay(
                     Image(systemName: systemImage)
-                        .font(.system(size: coreSize * 0.45, weight: .semibold))
+                        .font(.system(size: coreSize * 0.44, weight: .semibold))
                         .foregroundStyle(iconColor)
                 )
         }
@@ -578,6 +565,18 @@ public struct VoicePiFloatingTabBar<Tab: VoicePiTabItem>: View {
 }
 
 public extension View {
+    /// Applies Sunny Parchment & Moonlight Obsidian styling to a native `.insetGrouped` `List` or `Form`.
+    func voicePiGroupedListCanvas() -> some View {
+        scrollContentBackground(.hidden)
+            .background(VoicePiTheme.Colors.bg.ignoresSafeArea())
+    }
+
+    /// Styles an individual `List` row surface with the semantic `surface` token and hairline divider.
+    func voicePiGroupedRow() -> some View {
+        listRowBackground(VoicePiTheme.Colors.surface)
+            .listRowSeparatorTint(VoicePiTheme.Colors.separator)
+    }
+
     /// Attaches the floating glass tab bar and bottom scroll fade without interfering
     /// with NavigationStack edge-swipe gestures or double-applying safe-area insets.
     func voicePiFloatingTabBar<Tab: VoicePiTabItem>(

@@ -1,451 +1,422 @@
 import SwiftUI
 import VoicePiCore
 
-/// Tab 4 · Settings & Diagnostics ("设置") — mirrors `app-settings.html` in Sunny & Moonlight Native.
+/// Tab 3 · Settings ("设置") — calm native `.insetGrouped` root with 3 scannable sections
+/// that drill down via `NavigationStack` into focused configuration views.
 struct SettingsView: View {
     @Bindable var appState: AppState
 
-    @State private var showASRKey = false
-    @State private var showRefinementKey = false
-    @State private var showASREditor = false
-    @State private var showRefinementEditor = false
-
-    private var appVersionBadge: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0"
-        return "v\(short) iOS"
+    private var appVersionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        return "VoicePi iOS v\(short)"
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: VoicePiTheme.Layout.sectionGap) {
-                headerBar
-                asrAndRefinementSection
+        NavigationStack {
+            List {
+                engineSection
                 warmSessionSection
-                SettingsDiagnosticsSection(appState: appState)
+                keyboardAndPermissionsSection
             }
-            .padding(.horizontal, VoicePiTheme.Layout.pageMargin)
-            .padding(.top, VoicePiTheme.Layout.space3)
-            .padding(.bottom, VoicePiTheme.Layout.space5)
+            .listStyle(.insetGrouped)
+            .voicePiGroupedListCanvas()
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.large)
         }
-        .scrollIndicators(.hidden)
-        .background(VoicePiTheme.Colors.bg.ignoresSafeArea())
     }
 
-    // MARK: - Header
+    // MARK: - Section 1: Speech & Refinement Engines
 
-    private var headerBar: some View {
-        HStack(alignment: .center, spacing: VoicePiTheme.Layout.space3) {
-            Text("设置")
-                .font(VoicePiTheme.Typography.largeTitle)
-                .foregroundStyle(VoicePiTheme.Colors.text)
-                .accessibilityAddTraits(.isHeader)
-
-            Spacer(minLength: VoicePiTheme.Layout.space2)
-
-            VoicePiPillBadge(appVersionBadge, style: .accent)
-        }
-        .padding(.top, VoicePiTheme.Layout.space1)
-    }
-
-    // MARK: - Section 1: ASR Engine + Optional LLM Refinement
-
-    private var asrAndRefinementSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VoicePiSectionHeader("语音识别引擎（ASR）") {
-                verificationStatusLabel(appState.asrVerification)
-            }
-
-            VoicePiCard(padding: 0) {
-                VStack(spacing: 0) {
-                    providerSegmentedRow
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-                    asrSummaryRow
-
-                    if showASREditor || !appState.config.asrConfig.isConfigured(for: appState.config.asrConfig.provider) {
-                        Divider().overlay(VoicePiTheme.Colors.separator)
-                        asrCredentialsForm
-                    }
-
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-                    refinementToggleRow
-
-                    if appState.config.refinementConfig.enabled
-                        && (showRefinementEditor || appState.config.refinementConfig.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                        Divider().overlay(VoicePiTheme.Colors.separator)
-                        refinementCredentialsForm
-                    }
+    private var engineSection: some View {
+        Section("语音引擎") {
+            NavigationLink {
+                ASRSettingsDetailView(appState: appState)
+            } label: {
+                LabeledContent("语音识别") {
+                    Text(asrSummaryValue)
+                        .foregroundStyle(
+                            appState.config.asrConfig.isConfigured(for: appState.config.asrConfig.provider)
+                                ? VoicePiTheme.Colors.textSecondary
+                                : VoicePiTheme.Colors.warning
+                        )
                 }
             }
-        }
-    }
+            .voicePiGroupedRow()
 
-    private var providerSegmentedRow: some View {
-        Picker("ASR 服务商", selection: Binding(
-            get: { appState.config.asrConfig.provider },
-            set: { appState.switchASRProvider(to: $0) }
-        )) {
-            Text(ASRProvider.aliyun.shortTitle).tag(ASRProvider.aliyun)
-            Text(ASRProvider.volcengine.shortTitle).tag(ASRProvider.volcengine)
-            Text(ASRProvider.openAICompatible.shortTitle).tag(ASRProvider.openAICompatible)
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-    }
-
-    private var asrSummaryRow: some View {
-        HStack(spacing: 12) {
-            Button {
-                showASREditor.toggle()
+            NavigationLink {
+                RefinementSettingsDetailView(appState: appState)
             } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(asrEngineHeadline)
-                        .font(VoicePiTheme.Typography.headline)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
-                        .lineLimit(1)
+                LabeledContent("文本润色") {
+                    Text(appState.config.refinementConfig.isEffectivelyActive ? "已开启" : "关闭")
+                        .foregroundStyle(
+                            appState.config.refinementConfig.isEffectivelyActive
+                                ? VoicePiTheme.Colors.accent
+                                : VoicePiTheme.Colors.textSecondary
+                        )
+                }
+            }
+            .voicePiGroupedRow()
+        }
+    }
 
-                    Text("\(maskedKey(appState.config.asrConfig.apiKey)) · \(appState.config.asrConfig.provider.streamingDescription)")
-                        .font(VoicePiTheme.Typography.caption.weight(.regular))
+    private var asrSummaryValue: String {
+        if !appState.config.asrConfig.isConfigured(for: appState.config.asrConfig.provider) {
+            return "未配置"
+        }
+        return appState.config.asrConfig.provider.shortTitle
+    }
+
+    // MARK: - Section 2: Warm Session
+
+    private var warmSessionSection: some View {
+        Section {
+            Picker("空闲休眠", selection: Binding(
+                get: { appState.config.warmSession.idleTimeout },
+                set: { timeout in
+                    appState.config.warmSession.idleTimeout = timeout
+                    appState.persistConfig()
+                }
+            )) {
+                ForEach(WarmSessionIdleTimeout.allCases) { option in
+                    Text(option.chineseTitle).tag(option)
+                }
+            }
+            .voicePiGroupedRow()
+
+            Toggle("灵动岛状态", isOn: Binding(
+                get: { appState.config.warmSession.showLiveActivity },
+                set: { enabled in
+                    appState.config.warmSession.showLiveActivity = enabled
+                    appState.persistConfig()
+                }
+            ))
+            .tint(VoicePiTheme.Colors.accent)
+            .voicePiGroupedRow()
+
+            Toggle("蓝牙耳机麦克风", isOn: Binding(
+                get: { appState.config.warmSession.allowBluetoothHFP },
+                set: { enabled in
+                    appState.config.warmSession.allowBluetoothHFP = enabled
+                    appState.persistConfig()
+                }
+            ))
+            .tint(VoicePiTheme.Colors.accent)
+            .voicePiGroupedRow()
+        } header: {
+            Text("后台语音")
+        } footer: {
+            Text("关闭蓝牙麦克风时默认使用机身收音，听歌期间 AirPods 保持高清立体声。")
+        }
+    }
+
+    // MARK: - Section 3: Keyboard & Permissions
+
+    private var keyboardAndPermissionsSection: some View {
+        Section {
+            NavigationLink {
+                KeyboardPreferencesDetailView(appState: appState)
+            } label: {
+                LabeledContent("四模键盘") {
+                    Text(appState.config.keyboardPreferences.greekLayoutStyle.chineseTitle)
                         .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .voicePiGroupedRow()
 
-            Button {
-                Task { await appState.verifyASR() }
+            NavigationLink {
+                PermissionsGuideDetailView(appState: appState)
             } label: {
-                Group {
-                    if appState.asrVerification.isVerifying {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Text("测试连接")
-                            .font(VoicePiTheme.Typography.caption)
-                    }
+                LabeledContent("权限与引导") {
+                    Text(appState.diagnostics.summaryLabel)
+                        .font(VoicePiTheme.Typography.tabularSubheadline)
+                        .foregroundStyle(
+                            appState.diagnostics.healthyCount == appState.diagnostics.totalCount
+                                ? VoicePiTheme.Colors.live
+                                : VoicePiTheme.Colors.warning
+                        )
                 }
-                .foregroundStyle(VoicePiTheme.Colors.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(VoicePiTheme.Colors.accentSoft, in: Capsule())
-                .frame(minHeight: VoicePiTheme.Layout.touchMin)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(appState.asrVerification.isVerifying)
-            .accessibilityLabel("测试 ASR API 连接")
+            .voicePiGroupedRow()
+        } header: {
+            Text("键盘与权限")
+        } footer: {
+            Text(appVersionLabel)
+                .font(VoicePiTheme.Typography.caption.weight(.regular))
+                .foregroundStyle(VoicePiTheme.Colors.textTertiary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 12)
         }
-        .padding(.horizontal, 18)
-        .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
     }
+}
 
-    private var asrCredentialsForm: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            secretFieldRow(
-                label: appState.config.asrConfig.provider == .volcengine ? "Access Token / API Key" : "API Key",
-                placeholder: "sk-...",
-                text: Binding(
-                    get: { appState.config.asrConfig.apiKey },
-                    set: {
-                        appState.config.asrConfig.apiKey = $0
-                        appState.persistConfig()
+// MARK: - Detail 1: ASR Engine Configuration
+
+struct ASRSettingsDetailView: View {
+    @Bindable var appState: AppState
+    @State private var showAPIKey = false
+
+    var body: some View {
+        List {
+            Section {
+                Picker("服务商", selection: Binding(
+                    get: { appState.config.asrConfig.provider },
+                    set: { appState.switchASRProvider(to: $0) }
+                )) {
+                    Text(ASRProvider.aliyun.shortTitle).tag(ASRProvider.aliyun)
+                    Text(ASRProvider.volcengine.shortTitle).tag(ASRProvider.volcengine)
+                    Text(ASRProvider.openAICompatible.shortTitle).tag(ASRProvider.openAICompatible)
+                }
+                .pickerStyle(.segmented)
+                .voicePiGroupedRow()
+            } header: {
+                Text("识别服务商")
+            } footer: {
+                Text(appState.config.asrConfig.provider.streamingDescription)
+            }
+
+            Section("连接参数") {
+                HStack(spacing: 8) {
+                    Group {
+                        if showAPIKey {
+                            TextField(
+                                appState.config.asrConfig.provider == .volcengine ? "Access Token" : "API Key",
+                                text: Binding(
+                                    get: { appState.config.asrConfig.apiKey },
+                                    set: {
+                                        appState.config.asrConfig.apiKey = $0
+                                        appState.persistConfig()
+                                    }
+                                )
+                            )
+                        } else {
+                            SecureField(
+                                appState.config.asrConfig.provider == .volcengine ? "Access Token" : "API Key",
+                                text: Binding(
+                                    get: { appState.config.asrConfig.apiKey },
+                                    set: {
+                                        appState.config.asrConfig.apiKey = $0
+                                        appState.persistConfig()
+                                    }
+                                )
+                            )
+                        }
                     }
-                ),
-                isRevealed: $showASRKey
-            )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
 
-            if appState.config.asrConfig.provider == .volcengine {
-                plainFieldRow(
-                    label: "火山引擎 App ID（必填）",
-                    placeholder: "例如：1234567890",
-                    text: Binding(
+                    Button {
+                        showAPIKey.toggle()
+                    } label: {
+                        Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                            .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showAPIKey ? "隐藏密钥" : "显示密钥")
+                }
+                .voicePiGroupedRow()
+
+                if appState.config.asrConfig.provider == .volcengine {
+                    TextField("App ID", text: Binding(
                         get: { appState.config.asrConfig.volcengineAppID },
                         set: {
                             appState.config.asrConfig.volcengineAppID = $0
                             appState.persistConfig()
                         }
+                    ))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .voicePiGroupedRow()
+                }
+
+                LabeledContent("模型") {
+                    TextField(
+                        appState.config.asrConfig.provider.defaultModel,
+                        text: Binding(
+                            get: { appState.config.asrConfig.model },
+                            set: {
+                                appState.config.asrConfig.model = $0
+                                appState.persistConfig()
+                            }
+                        )
                     )
-                )
-            }
-
-            plainFieldRow(
-                label: "模型名称",
-                placeholder: appState.config.asrConfig.provider.defaultModel,
-                text: Binding(
-                    get: { appState.config.asrConfig.model },
-                    set: {
-                        appState.config.asrConfig.model = $0
-                        appState.persistConfig()
-                    }
-                )
-            )
-
-            plainFieldRow(
-                label: "接口地址（Base URL）",
-                placeholder: appState.config.asrConfig.provider.defaultBaseURL,
-                text: Binding(
-                    get: { appState.config.asrConfig.baseURL },
-                    set: {
-                        appState.config.asrConfig.baseURL = $0
-                        appState.persistConfig()
-                    }
-                )
-            )
-
-            if case .failed(let error) = appState.asrVerification {
-                Text(error.localizedDescription)
-                    .font(VoicePiTheme.Typography.caption)
-                    .foregroundStyle(VoicePiTheme.Colors.danger)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-    }
-
-    private var refinementToggleRow: some View {
-        HStack(spacing: 12) {
-            Button {
-                if appState.config.refinementConfig.enabled {
-                    showRefinementEditor.toggle()
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("LLM 文本精炼")
-                        .font(VoicePiTheme.Typography.headline)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
+                .voicePiGroupedRow()
 
-                    Text("\(appState.config.refinementConfig.model) · 支持 Use Raw 与失败恢复")
-                        .font(VoicePiTheme.Typography.caption.weight(.regular))
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        .lineLimit(1)
+                LabeledContent("接口地址") {
+                    TextField(
+                        appState.config.asrConfig.provider.defaultBaseURL,
+                        text: Binding(
+                            get: { appState.config.asrConfig.baseURL },
+                            set: {
+                                appState.config.asrConfig.baseURL = $0
+                                appState.persistConfig()
+                            }
+                        )
+                    )
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Toggle(isOn: Binding(
-                get: { appState.config.refinementConfig.enabled },
-                set: { enabled in
-                    appState.config.refinementConfig.enabled = enabled
-                    if enabled {
-                        showRefinementEditor = true
-                    }
-                    appState.persistConfig()
-                }
-            )) {
-                Text("启用 LLM 文本精炼")
-            }
-            .labelsHidden()
-            .tint(VoicePiTheme.Colors.accent)
-        }
-        .padding(.horizontal, 18)
-        .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-    }
-
-    private var refinementCredentialsForm: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("精炼接口配置")
-                    .font(VoicePiTheme.Typography.caption)
-                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                Spacer()
-                verificationStatusLabel(appState.refinementVerification)
+                .voicePiGroupedRow()
             }
 
-            secretFieldRow(
-                label: "精炼 API Key",
-                placeholder: "sk-...",
-                text: Binding(
-                    get: { appState.config.refinementConfig.apiKey },
-                    set: {
-                        appState.config.refinementConfig.apiKey = $0
-                        appState.persistConfig()
-                    }
-                ),
-                isRevealed: $showRefinementKey
-            )
-
-            plainFieldRow(
-                label: "精炼模型",
-                placeholder: "gpt-4o-mini",
-                text: Binding(
-                    get: { appState.config.refinementConfig.model },
-                    set: {
-                        appState.config.refinementConfig.model = $0
-                        appState.persistConfig()
-                    }
-                )
-            )
-
-            plainFieldRow(
-                label: "精炼 Base URL",
-                placeholder: "https://api.openai.com",
-                text: Binding(
-                    get: { appState.config.refinementConfig.baseURL },
-                    set: {
-                        appState.config.refinementConfig.baseURL = $0
-                        appState.persistConfig()
-                    }
-                )
-            )
-
-            HStack {
-                if case .failed(let error) = appState.refinementVerification {
-                    Text(error.localizedDescription)
-                        .font(VoicePiTheme.Typography.caption)
-                        .foregroundStyle(VoicePiTheme.Colors.danger)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Spacer()
-                }
-
+            Section {
                 Button {
-                    Task { await appState.verifyRefinement() }
+                    Task { await appState.verifyASR() }
                 } label: {
-                    Text(appState.refinementVerification.isVerifying ? "校验中…" : "测试精炼连接")
-                        .font(VoicePiTheme.Typography.caption)
-                        .foregroundStyle(VoicePiTheme.Colors.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(VoicePiTheme.Colors.accentSoft, in: Capsule())
-                        .frame(minHeight: VoicePiTheme.Layout.touchMin)
+                    HStack {
+                        Text(appState.asrVerification.isVerifying ? "正在测试连接…" : "测试连接")
+                            .foregroundStyle(VoicePiTheme.Colors.accent)
+                        Spacer()
+                        SettingsVerificationBadge(state: appState.asrVerification)
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(appState.refinementVerification.isVerifying)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-    }
-
-    // MARK: - Section 2: Warm Session & Live Activity
-
-    private var warmSessionSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VoicePiSectionHeader("后台保活与灵动岛")
-
-            VoicePiCard(padding: 0) {
-                VStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("空闲自动休眠")
-                                .font(VoicePiTheme.Typography.headline)
-                                .foregroundStyle(VoicePiTheme.Colors.text)
-                            Text("超时后自动释放音频会话并关闭灵动岛")
-                                .font(VoicePiTheme.Typography.caption.weight(.regular))
-                                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Picker("空闲自动休眠", selection: Binding(
-                            get: { appState.config.warmSession.idleTimeout },
-                            set: { timeout in
-                                appState.config.warmSession.idleTimeout = timeout
-                                appState.persistConfig()
-                            }
-                        )) {
-                            ForEach(WarmSessionIdleTimeout.allCases) { option in
-                                Text(option.chineseTitle).tag(option)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .tint(VoicePiTheme.Colors.accent)
-                    }
-                    .padding(.horizontal, 18)
-                    .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("灵动岛与锁屏实时活动")
-                                .font(VoicePiTheme.Typography.headline)
-                                .foregroundStyle(VoicePiTheme.Colors.text)
-                            Text("实时展示待命倒计时与 5 条声波，支持一键停麦")
-                                .font(VoicePiTheme.Typography.caption.weight(.regular))
-                                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Toggle(isOn: Binding(
-                            get: { appState.config.warmSession.showLiveActivity },
-                            set: { enabled in
-                                appState.config.warmSession.showLiveActivity = enabled
-                                appState.persistConfig()
-                            }
-                        )) {
-                            Text("灵动岛实时活动")
-                        }
-                        .labelsHidden()
-                        .tint(VoicePiTheme.Colors.accent)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
-
-                    Divider().overlay(VoicePiTheme.Colors.separator)
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("优先使用蓝牙耳机麦克风（会降低媒体音质）")
-                                .font(VoicePiTheme.Typography.subheadline.weight(.semibold))
-                                .foregroundStyle(VoicePiTheme.Colors.text)
-                            Text("默认关闭并使用机身麦克风，保活期间 AirPods 保持 A2DP 高清立体声")
-                                .font(VoicePiTheme.Typography.caption.weight(.regular))
-                                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Toggle(isOn: Binding(
-                            get: { appState.config.warmSession.allowBluetoothHFP },
-                            set: { enabled in
-                                appState.config.warmSession.allowBluetoothHFP = enabled
-                                appState.persistConfig()
-                            }
-                        )) {
-                            Text("允许蓝牙 HFP 麦克风")
-                        }
-                        .labelsHidden()
-                        .tint(VoicePiTheme.Colors.accent)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: VoicePiTheme.Layout.rowMinHeight)
+                .disabled(appState.asrVerification.isVerifying)
+                .voicePiGroupedRow()
+            } footer: {
+                if case .failed(let error) = appState.asrVerification {
+                    Text(error.localizedDescription)
+                        .foregroundStyle(VoicePiTheme.Colors.danger)
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .voicePiGroupedListCanvas()
+        .navigationTitle("语音识别")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
+}
 
-    // MARK: - Field & Status Helpers
+// MARK: - Detail 2: LLM Refinement Configuration
 
-    private var asrEngineHeadline: String {
-        let model = appState.config.asrConfig.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayModel = model.isEmpty ? appState.config.asrConfig.provider.defaultModel : model
-        switch appState.config.asrConfig.provider {
-        case .aliyun:
-            return "DashScope · \(displayModel)"
-        case .volcengine:
-            return "火山引擎 · \(displayModel)"
-        case .openAICompatible:
-            return "OpenAI · \(displayModel)"
+struct RefinementSettingsDetailView: View {
+    @Bindable var appState: AppState
+    @State private var showAPIKey = false
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("启用文本润色", isOn: Binding(
+                    get: { appState.config.refinementConfig.enabled },
+                    set: { enabled in
+                        appState.config.refinementConfig.enabled = enabled
+                        appState.persistConfig()
+                    }
+                ))
+                .tint(VoicePiTheme.Colors.accent)
+                .voicePiGroupedRow()
+            } footer: {
+                Text("开启后按当前模板自动去除口头禅并润色；若接口超时或出错，会保留识别原文供手动选择或重试。")
+            }
+
+            if appState.config.refinementConfig.enabled {
+                Section("OpenAI 兼容接口") {
+                    HStack(spacing: 8) {
+                        Group {
+                            if showAPIKey {
+                                TextField("API Key", text: Binding(
+                                    get: { appState.config.refinementConfig.apiKey },
+                                    set: {
+                                        appState.config.refinementConfig.apiKey = $0
+                                        appState.persistConfig()
+                                    }
+                                ))
+                            } else {
+                                SecureField("API Key", text: Binding(
+                                    get: { appState.config.refinementConfig.apiKey },
+                                    set: {
+                                        appState.config.refinementConfig.apiKey = $0
+                                        appState.persistConfig()
+                                    }
+                                ))
+                            }
+                        }
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                        Button {
+                            showAPIKey.toggle()
+                        } label: {
+                            Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showAPIKey ? "隐藏密钥" : "显示密钥")
+                    }
+                    .voicePiGroupedRow()
+
+                    LabeledContent("模型") {
+                        TextField("gpt-4o-mini", text: Binding(
+                            get: { appState.config.refinementConfig.model },
+                            set: {
+                                appState.config.refinementConfig.model = $0
+                                appState.persistConfig()
+                            }
+                        ))
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    }
+                    .voicePiGroupedRow()
+
+                    LabeledContent("接口地址") {
+                        TextField("https://api.openai.com", text: Binding(
+                            get: { appState.config.refinementConfig.baseURL },
+                            set: {
+                                appState.config.refinementConfig.baseURL = $0
+                                appState.persistConfig()
+                            }
+                        ))
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    }
+                    .voicePiGroupedRow()
+                }
+
+                Section {
+                    Button {
+                        Task { await appState.verifyRefinement() }
+                    } label: {
+                        HStack {
+                            Text(appState.refinementVerification.isVerifying ? "正在测试连接…" : "测试连接")
+                                .foregroundStyle(VoicePiTheme.Colors.accent)
+                            Spacer()
+                            SettingsVerificationBadge(state: appState.refinementVerification)
+                        }
+                    }
+                    .disabled(appState.refinementVerification.isVerifying)
+                    .voicePiGroupedRow()
+                } footer: {
+                    if case .failed(let error) = appState.refinementVerification {
+                        Text(error.localizedDescription)
+                            .foregroundStyle(VoicePiTheme.Colors.danger)
+                    }
+                }
+            }
         }
+        .listStyle(.insetGrouped)
+        .voicePiGroupedListCanvas()
+        .navigationTitle("文本润色")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
+}
 
-    private func maskedKey(_ key: String) -> String {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "未填写 Key" }
-        if trimmed.count <= 8 {
-            return "••••••••"
-        }
-        return "\(trimmed.prefix(3))••••••••\(trimmed.suffix(4))"
-    }
+// MARK: - Verification Status Helper
 
-    @ViewBuilder
-    private func verificationStatusLabel(_ state: VerificationState) -> some View {
+private struct SettingsVerificationBadge: View {
+    let state: VerificationState
+
+    var body: some View {
         switch state {
         case .verified:
             Label("已校验", systemImage: "checkmark.circle.fill")
@@ -456,83 +427,14 @@ struct SettingsView: View {
                 .font(VoicePiTheme.Typography.caption)
                 .foregroundStyle(VoicePiTheme.Colors.live)
         case .verifying:
-            Text("校验中…")
-                .font(VoicePiTheme.Typography.caption)
-                .foregroundStyle(VoicePiTheme.Colors.warning)
+            ProgressView()
+                .controlSize(.small)
         case .failed:
-            Label("校验失败", systemImage: "exclamationmark.circle.fill")
+            Label("失败", systemImage: "exclamationmark.circle.fill")
                 .font(VoicePiTheme.Typography.caption)
                 .foregroundStyle(VoicePiTheme.Colors.danger)
         case .unverified:
-            Text("未校验")
-                .font(VoicePiTheme.Typography.caption)
-                .foregroundStyle(VoicePiTheme.Colors.textTertiary)
-        }
-    }
-
-    private func plainFieldRow(label: String, placeholder: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(VoicePiTheme.Typography.caption)
-                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-
-            TextField(placeholder, text: text)
-                .font(VoicePiTheme.Typography.subheadline)
-                .foregroundStyle(VoicePiTheme.Colors.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 12)
-                .frame(minHeight: VoicePiTheme.Layout.touchMin)
-                .background(
-                    VoicePiTheme.Colors.fill,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-        }
-    }
-
-    private func secretFieldRow(
-        label: String,
-        placeholder: String,
-        text: Binding<String>,
-        isRevealed: Binding<Bool>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(VoicePiTheme.Typography.caption)
-                .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-
-            HStack(spacing: 6) {
-                Group {
-                    if isRevealed.wrappedValue {
-                        TextField(placeholder, text: text)
-                    } else {
-                        SecureField(placeholder, text: text)
-                    }
-                }
-                .font(VoicePiTheme.Typography.subheadline)
-                .foregroundStyle(VoicePiTheme.Colors.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-                Button {
-                    isRevealed.wrappedValue.toggle()
-                } label: {
-                    Image(systemName: isRevealed.wrappedValue ? "eye.slash" : "eye")
-                        .font(VoicePiTheme.Typography.subheadline)
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                        .frame(width: VoicePiTheme.Layout.touchMin, height: VoicePiTheme.Layout.touchMin)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isRevealed.wrappedValue ? "隐藏密钥" : "显示密钥")
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 4)
-            .frame(minHeight: VoicePiTheme.Layout.touchMin)
-            .background(
-                VoicePiTheme.Colors.fill,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
+            EmptyView()
         }
     }
 }

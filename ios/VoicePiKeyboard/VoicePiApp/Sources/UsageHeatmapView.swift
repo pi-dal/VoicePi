@@ -1,39 +1,37 @@
 import SwiftUI
 
-/// 20-day 10×2 activity heatmap card matching `app-history.html`.
-/// Renders 24pt rounded cells tinted exclusively via `VoicePiTheme.Colors.accent` opacity tiers
-/// so both Sunny (Light) and Moonlight (Dark) maintain high visual clarity with zero raw hex literals.
+/// Borderless 20-day 10×2 activity heatmap intended to sit inside a unified stats surface.
+/// Renders clean rounded cells tinted exclusively via `VoicePiTheme.Colors.accent` opacity tiers
+/// so both Sunny (Light) and Moonlight (Dark) maintain clarity with zero raw hex literals.
 struct UsageHeatmapView: View {
     let buckets: [DailyActivityBucket]
     let averagePerDay: Int
 
     private static let columns: [GridItem] = Array(
-        repeating: GridItem(.flexible(), spacing: 7),
+        repeating: GridItem(.flexible(), spacing: 6),
         count: 10
     )
 
     var body: some View {
-        VoicePiCard(padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline, spacing: VoicePiTheme.Layout.space2) {
-                    Text("每日语音活跃度")
-                        .font(VoicePiTheme.Typography.headline)
-                        .foregroundStyle(VoicePiTheme.Colors.text)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: VoicePiTheme.Layout.space2) {
+                Text("近 20 天")
+                    .font(VoicePiTheme.Typography.subheadline)
+                    .foregroundStyle(VoicePiTheme.Colors.textSecondary)
 
-                    Spacer(minLength: VoicePiTheme.Layout.space2)
+                Spacer(minLength: VoicePiTheme.Layout.space2)
 
-                    Text("平均 \(averagePerDay) 次 / 天")
-                        .font(VoicePiTheme.Typography.tabularCaption)
-                        .foregroundStyle(VoicePiTheme.Colors.textSecondary)
-                }
+                Text("日均 \(averagePerDay) 次")
+                    .font(VoicePiTheme.Typography.tabularCaption)
+                    .foregroundStyle(VoicePiTheme.Colors.textTertiary)
+            }
 
-                LazyVGrid(columns: Self.columns, spacing: 7) {
-                    ForEach(paddedBuckets) { bucket in
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(cellColor(for: bucket.intensityLevel))
-                            .frame(height: 24)
-                            .accessibilityLabel(accessibilityDescription(for: bucket))
-                    }
+            LazyVGrid(columns: Self.columns, spacing: 6) {
+                ForEach(paddedBuckets) { bucket in
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(cellColor(for: bucket.intensityLevel))
+                        .frame(height: 20)
+                        .accessibilityLabel(accessibilityDescription(for: bucket))
                 }
             }
         }
@@ -59,7 +57,7 @@ struct UsageHeatmapView: View {
     private func cellColor(for level: Int) -> Color {
         switch level {
         case 0:
-            return VoicePiTheme.Colors.accent.opacity(0.09)
+            return VoicePiTheme.Colors.accent.opacity(0.08)
         case 1:
             return VoicePiTheme.Colors.accent.opacity(0.24)
         case 2:

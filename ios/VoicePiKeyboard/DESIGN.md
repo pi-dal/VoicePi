@@ -85,9 +85,9 @@ typography:
     fontWeight: 600
     lineHeight: 1.36
 rounded:
-  hero: "26px"
-  card: "22px"
-  row: "16px"
+  hero: "24px"
+  card: "16px"
+  row: "14px"
   key: "9px"
   pill: "999px"
 spacing:
@@ -185,26 +185,26 @@ Built on a relaxed 4pt spatial rhythm (`4 / 8 / 14 / 20 / 24 / 28pt`) with `20pt
 
 | Surface | Navigation & Chrome | Spacing & Geometry | Core Components |
 |---|---|---|---|
-| **Tab 1 · Session Hub** | Large Title `VoicePi` + live readiness pill + floating 4-tab bar | `20pt` margins, `20pt` section gap, Hero card `22×20pt` padding, `50pt` CTA height | `WarmSessionHeroCard`, `VoicePiAcousticRing` (64pt), `ProfileChipStrip`, `RecentTranscriptCard` |
-| **Tab 2 · Profiles** | Large Title `模板` + `+ 新建模板` solid pill | `20pt` margins, `20pt` section gap, `≥ 60pt` slot rows (`1–5`) | `ActiveSlotRow`, `ProfileLibraryCard`, `ProfileEditorSheet` |
-| **Tab 3 · History & Lexicon** | Large Title `记录` + time window soft pill | `20pt` margins, 3-column KPI grid, `24pt` heatmap cells, `17×18pt` entry rows | `UsageKPIGrid`, `UsageHeatmapView`, `SharedLexiconBanner`, `HistoryEntryRow` |
-| **Tab 4 · Settings & Diagnostics** | Large Title `设置` + version soft pill | `20pt` margins, grouped cards with `≥ 60pt` rows | Segmented 3-provider ASR picker, connection check, sleep window (`5/15/30m`), keyboard & permissions diagnostics |
-| **Onboarding** | Full-screen or large sheet stepper | `20pt` margins, `22pt` card padding | Step 1 ASR key (required) + LLM refine (optional) → Step 2 Mic + orange-dot clarity → Step 3 Keyboard + Full Access → Step 4 Control Center toggle |
-| **Four-Mode Keyboard** | Extension height `~278pt` (`48pt` top bar + 4×`46pt` key rows + `10pt` row spacing) + Face ID iOS system bar `~74pt` = `~352pt` | Zero double chin; 5-key bottom row (`123 · 中/EN · α · Space · Return`), `🎙️` pill fixed on right of `48pt` top bar (non-Face ID adds `🌐` next to `123`) | `KeyboardTopBarView`, `KeyboardKeyGridView`, `VoiceOverlayDeckView` (`109pt` voice stage) |
+| **Tab 1 · Voice Hub** | Native `TabView` (3 tabs: 语音 / 模板 / 设置) + `NavigationStack` Large Title `VoicePi` | `20pt` margins, `28pt` section rhythm, flat borderless Hero (`24pt` radius), single primary CTA | `VoicePiAcousticRing` (72pt), flat `VoicePiCard`, template pill strip, recent 3 transcripts linking to `HistoryUsageView` |
+| **Detail · History** | Pushed from Voice Hub `"全部"`, native `.searchable` | Native `.insetGrouped` `List`, unified inline stats + 20-day heatmap, swipe-to-delete | `UsageHeatmapView`, tap-to-copy history rows |
+| **Tab 2 · Templates** | `NavigationStack` Large Title `模板` + `+` toolbar button | Deduplicated native `.insetGrouped` `List` (pinned slots 1–5 + unassigned others) | Tap-to-activate checkmark rows, swipe actions, `ProfileEditorSheet` |
+| **Tab 3 · Settings** | `NavigationStack` Large Title `设置`, 3-section grouped root with drill-down sub-pages | Native `.insetGrouped` `List`, concise single-line rows with section footers | `ASRSettingsDetailView`, `RefinementSettingsDetailView`, `KeyboardPreferencesDetailView`, `PermissionsGuideDetailView` |
+| **Onboarding** | 4-step focused paged sheet with progress bar | One task per step, generous whitespace, collapsible optional LLM config | Step 1 ASR → Step 2 Mic → Step 3 Keyboard → Step 4 Control Center |
+| **Four-Mode Keyboard** | Extension height `~278pt` (`48pt` top bar + 4×`46pt` key rows + `10pt` row spacing) + Face ID iOS system bar `~74pt` = `~352pt` | Zero double chin; 5-key bottom row (`123 · 中/EN · α · Space · Return`), `🎙️` pill fixed on right of `48pt` top bar (non-Face ID adds `🌐` next to `123`) | `KeyboardTopBarView`, `KeyboardKeyGridView`, `VoiceOverlayDeckView` (`109pt` flat voice stage) |
 | **Live Activity / Dynamic Island** | Compact, Minimal, Expanded & Lock Screen presentations | Throttled updates `≤ 2 Hz`, pure ActivityKit `VoicePiSessionAttributes` | `VoicePiWaveformBars` (5 bars), countdown timer, Stop / End interactive intents |
 
 ## Elevation & Depth
 
-Cards combine crisp `1pt` `.separator` borders with low-opacity ambient elevation (`VoicePiTheme.Shadow.cardColor`). Keycaps carry a crisp tactile bottom lip (`1.5pt` drop via `VoicePiTheme.Shadow.keyColor`). The floating bottom tab bar lifts off scrolled content via `.ultraThinMaterial`, `.glass` tint, `1pt` `.glassBorder`, `VoicePiBottomScrollFade`, and `VoicePiTheme.Shadow.floatColor`.
+Surfaces declare elevation once through clean luminance contrast (`surface` on `bg`, no stacked 1pt border + heavy drop shadow ghost cards). Keycaps carry a crisp tactile bottom lip (`1.5pt` drop via `VoicePiTheme.Shadow.keyColor`). Navigation bars and the 3-tab bottom bar use native iOS system chrome and materials.
 
 ## Shapes
 
 Concentric continuous corners (`style: .continuous`):
-- **Hero card:** `26pt` (`VoicePiTheme.Layout.heroRadius`)
-- **Standard card:** `22pt` (`VoicePiTheme.Layout.cardRadius`)
-- **Primary/Soft buttons & inner strips:** `16pt` (`VoicePiTheme.Layout.rowRadius`)
+- **Hero surface:** `24pt` (`VoicePiTheme.Layout.heroRadius`)
+- **Grouped cards & surfaces:** `16pt` (`VoicePiTheme.Layout.cardRadius`)
+- **Primary/Soft buttons & banners:** `14pt` (`VoicePiTheme.Layout.rowRadius`)
 - **Keyboard keycaps:** `9pt` (`VoicePiTheme.Layout.keyRadius`)
-- **Pills, badges & floating tab capsule:** full capsule (`999pt`)
+- **Pills & template chips:** full capsule (`999pt`)
 
 ## Components
 
