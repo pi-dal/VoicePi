@@ -55,16 +55,17 @@ struct ASRContextAndVolcengine2Tests {
     }
 
     @Test
-    func timeBudgetHelperReturnsNilPromptlyWhenWorkExceedsBudget() async {
-        let start = Date()
-        let result: String? = await ASRContextCapture.firstResult(within: 0.04) {
-            try? await Task.sleep(for: .milliseconds(400))
+    func timeBudgetHelperReturnsNilWithoutWaitingForSlowOperation() async {
+        let gate = SlowOperationGate()
+        defer { gate.release() }
+
+        let result: String? = await ASRContextCapture.firstResult(within: 0.03) {
+            await gate.wait()
             return "too-late"
         }
-        let elapsed = Date().timeIntervalSince(start)
 
         #expect(result == nil)
-        #expect(elapsed < 0.25)
+        #expect(gate.didFinishWaiting == false)
     }
 
     // MARK: - Volcengine 2.0 Protocol Upgrades
@@ -195,5 +196,42 @@ struct ASRContextAndVolcengine2Tests {
         #expect(merged.contains("CoreAudio"))
         #expect(merged.contains("Xcode — SpeechRecorder.swift"))
         #expect(merged.contains("before cursor text"))
+    }
+}
+
+private final class SlowOperationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var isReleased = false
+    private var finished = false
+
+    var didFinishWaiting: Bool {
+        lock.withLock { finished }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let shouldResumeImmediately = lock.withLock { () -> Bool in
+                if isReleased {
+                    return true
+                }
+                self.continuation = continuation
+                return false
+            }
+            if shouldResumeImmediately {
+                continuation.resume()
+            }
+        }
+        lock.withLock { finished = true }
+    }
+
+    func release() {
+        let active = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            isReleased = true
+            let current = continuation
+            continuation = nil
+            return current
+        }
+        active?.resume()
     }
 }
