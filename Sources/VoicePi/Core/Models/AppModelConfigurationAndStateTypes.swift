@@ -3,6 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Combine
 import Foundation
+import VoicePiCore
 
 struct RemoteASRConfiguration: Codable, Equatable {
     var baseURL: String
@@ -67,19 +68,27 @@ struct RemoteASRConfiguration: Codable, Equatable {
         prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func effectivePrompt(for backend: ASRBackend) -> String {
+    func effectivePrompt(
+        for backend: ASRBackend,
+        captureContext: ASRCaptureContext = .init()
+    ) -> String {
         let builtIn = Self.builtInPrompt(for: backend)
         let custom = trimmedPrompt
+        let contextSupplement = backend == .remoteOpenAICompatible
+            ? ASRTokenEstimator.openAIPromptSupplement(from: captureContext)
+            : ""
 
-        if builtIn.isEmpty { return custom }
-        if custom.isEmpty { return builtIn }
-
-        return """
-        \(builtIn)
-
-        Additional user hints:
-        \(custom)
-        """
+        var parts: [String] = []
+        if !builtIn.isEmpty {
+            parts.append(builtIn)
+        }
+        if !custom.isEmpty {
+            parts.append("Additional user hints:\n\(custom)")
+        }
+        if !contextSupplement.isEmpty {
+            parts.append("Context:\n\(contextSupplement)")
+        }
+        return parts.joined(separator: "\n\n")
     }
 
     private static func builtInPrompt(for backend: ASRBackend) -> String {
@@ -100,6 +109,21 @@ struct RemoteASRConfiguration: Codable, Equatable {
         volcengineAppID.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// True when Volcengine SAUC 2.0 single `X-Api-Key` authentication should be used
+    /// (Agent Plan `ark-*` keys, `volc.seedasr.sauc.duration` resource ID, or `bigmodel_async` endpoint)
+    /// without requiring legacy `volcengineAppID`.
+    var usesVolcengineSingleAPIKey: Bool {
+        guard trimmedVolcengineAppID.isEmpty, !trimmedAPIKey.isEmpty else {
+            return false
+        }
+        let lowerKey = trimmedAPIKey.lowercased()
+        let lowerModel = trimmedModel.lowercased()
+        let lowerBaseURL = trimmedBaseURL.lowercased()
+        return lowerKey.hasPrefix("ark-")
+            || lowerModel == "volc.seedasr.sauc.duration"
+            || lowerBaseURL.contains("bigmodel_async")
+    }
+
     var isConfigured: Bool {
         !trimmedBaseURL.isEmpty &&
         !trimmedAPIKey.isEmpty &&
@@ -109,7 +133,7 @@ struct RemoteASRConfiguration: Codable, Equatable {
     func isConfigured(for backend: ASRBackend) -> Bool {
         switch backend {
         case .remoteVolcengineASR:
-            return isConfigured && !trimmedVolcengineAppID.isEmpty
+            return isConfigured && (!trimmedVolcengineAppID.isEmpty || usesVolcengineSingleAPIKey)
         case .remoteOpenAICompatible, .remoteAliyunASR:
             return isConfigured
         case .appleSpeech:

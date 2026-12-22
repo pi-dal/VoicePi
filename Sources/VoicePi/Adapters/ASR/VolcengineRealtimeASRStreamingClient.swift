@@ -1,4 +1,5 @@
 import Foundation
+import VoicePiCore
 
 actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
     typealias TransportFactory = @Sendable (URLRequest) async throws -> WebSocketTransport
@@ -54,6 +55,20 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
         backend: ASRBackend,
         language: SupportedLanguage
     ) async throws {
+        try await connect(
+            configuration: configuration,
+            backend: backend,
+            language: language,
+            captureContext: .init()
+        )
+    }
+
+    func connect(
+        configuration: RemoteASRConfiguration,
+        backend: ASRBackend,
+        language: SupportedLanguage,
+        captureContext: ASRCaptureContext
+    ) async throws {
         _ = language // Volcengine realtime language routing is model-side.
 
         guard backend == .remoteVolcengineASR else {
@@ -77,7 +92,10 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
 
         let endpoint: URL
         do {
-            endpoint = try VolcengineRealtimeProtocol.normalizeWebSocketEndpoint(from: baseURL.absoluteString)
+            endpoint = try VolcengineRealtimeProtocol.normalizeWebSocketEndpoint(
+                from: baseURL.absoluteString,
+                configuration: configuration
+            )
         } catch {
             state = .failed
             throw RemoteASRStreamingError.connectFailed(error.localizedDescription)
@@ -116,7 +134,8 @@ actor VolcengineRealtimeASRStreamingClient: RemoteASRStreamingClient {
             }
             let startFrame = try VolcengineRealtimeProtocol.makeStartFrame(
                 configuration: configuration,
-                requestID: requestID
+                requestID: requestID,
+                captureContext: captureContext
             )
             try await sendStartAndWaitForAck(
                 transport: transport,

@@ -74,7 +74,7 @@ extension AppController: StatusBarControllerDelegate {
         cancelShortcutAction.shortcut = shortcut
         controller.refreshAll()
         ensureHotkeyMonitorRunning()
-        requestInputMonitoringPermissionIfNeededAfterShortcutUpdate(shortcut)
+        requestInputMonitoringPermissionIfNeededAfterShortcutUpdate(shortcut, isCancelShortcut: true)
     }
 
     func statusBarController(_ controller: StatusBarController, didUpdateModeCycleShortcut shortcut: ActivationShortcut) {

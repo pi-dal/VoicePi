@@ -1,4 +1,5 @@
 import Foundation
+import VoicePiCore
 
 protocol RemoteASRServing {
     func transcribe(
@@ -7,6 +8,32 @@ protocol RemoteASRServing {
         backend: ASRBackend,
         configuration: RemoteASRConfiguration
     ) async throws -> String
+
+    func transcribe(
+        audioFileURL: URL,
+        language: SupportedLanguage,
+        backend: ASRBackend,
+        configuration: RemoteASRConfiguration,
+        captureContext: ASRCaptureContext
+    ) async throws -> String
+}
+
+extension RemoteASRServing {
+    func transcribe(
+        audioFileURL: URL,
+        language: SupportedLanguage,
+        backend: ASRBackend,
+        configuration: RemoteASRConfiguration,
+        captureContext: ASRCaptureContext
+    ) async throws -> String {
+        _ = captureContext
+        return try await transcribe(
+            audioFileURL: audioFileURL,
+            language: language,
+            backend: backend,
+            configuration: configuration
+        )
+    }
 }
 
 protocol TranscriptRefining {
@@ -48,6 +75,7 @@ enum AppWorkflowSupport {
         audioURL: URL?,
         language: SupportedLanguage,
         configuration: RemoteASRConfiguration,
+        captureContext: ASRCaptureContext = .init(),
         remoteASR: RemoteASRServing,
         onPresentation: (AppWorkflowPresentation) -> Void,
         onError: (String) -> Void
@@ -80,7 +108,8 @@ enum AppWorkflowSupport {
                 audioFileURL: audioURL,
                 language: language,
                 backend: backend,
-                configuration: configuration
+                configuration: configuration,
+                captureContext: captureContext
             )
             let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? localFallback : trimmed

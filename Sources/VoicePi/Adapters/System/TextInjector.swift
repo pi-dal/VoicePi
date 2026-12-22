@@ -84,12 +84,29 @@ final class TextInjector {
         }
     }
 
+    nonisolated static func shouldPostReturnKey(
+        pressReturnAfterPaste: Bool,
+        expectedApplicationPID: pid_t?,
+        currentApplicationPID: pid_t?,
+        isSecureEventInputEnabled: Bool
+    ) -> Bool {
+        guard pressReturnAfterPaste, !isSecureEventInputEnabled else {
+            return false
+        }
+        if let expectedApplicationPID, let currentApplicationPID {
+            return expectedApplicationPID == currentApplicationPID
+        }
+        return true
+    }
+
     func inject(text: String) async throws {
         _ = try await injectAndRecord(text: text)
     }
 
     func injectAndRecord(
         text: String,
+        pressReturnAfterPaste: Bool = false,
+        expectedApplicationPID: pid_t? = nil,
         now: @autoclosure () -> Date = Date()
     ) async throws -> TextInjectionRecord {
         let trimmed = text.trimmingCharacters(in: .newlines)
@@ -97,11 +114,19 @@ final class TextInjector {
             return TextInjectionRecord(text: "", injectedAt: now())
         }
 
-        try await performInjection(text: text)
+        try await performInjection(
+            text: text,
+            pressReturnAfterPaste: pressReturnAfterPaste,
+            expectedApplicationPID: expectedApplicationPID
+        )
         return TextInjectionRecord(text: trimmed, injectedAt: now())
     }
 
-    private func performInjection(text: String) async throws {
+    private func performInjection(
+        text: String,
+        pressReturnAfterPaste: Bool,
+        expectedApplicationPID: pid_t?
+    ) async throws {
         let originalPasteboard = beginPasteboardSession()
         let originalInputSource = currentInputSourceSnapshot()
 
@@ -127,6 +152,21 @@ final class TextInjector {
 
             try await simulateCommandV(keyPressInterval: plan.timing.keyPressInterval)
             try await Task.sleep(for: plan.timing.postPasteSettleDelay)
+
+            if pressReturnAfterPaste {
+                // Give Electron/web apps time to commit pasted content before pressing Return,
+                // and re-check frontmost app & secure input so Return never hits a different window.
+                try await Task.sleep(for: .milliseconds(50))
+                let currentPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if Self.shouldPostReturnKey(
+                    pressReturnAfterPaste: true,
+                    expectedApplicationPID: expectedApplicationPID,
+                    currentApplicationPID: currentPID,
+                    isSecureEventInputEnabled: IsSecureEventInputEnabled()
+                ) {
+                    try await simulateReturnKey(keyPressInterval: plan.timing.keyPressInterval)
+                }
+            }
 
             if didSwitchToASCII {
                 try await Task.sleep(for: plan.timing.restoreInputSourceSettleDelay)
@@ -476,5 +516,23 @@ final class TextInjector {
         try await Task.sleep(for: keyPressInterval)
         pasteUp.post(tap: .cgSessionEventTap)
         commandUp.post(tap: .cgSessionEventTap)
+    }
+
+    private func simulateReturnKey(keyPressInterval: Duration) async throws {
+        let source = try makePrivateEventSource()
+        let returnKeyCode = CGKeyCode(kVK_Return)
+
+        guard
+            let returnDown = CGEvent(keyboardEventSource: source, virtualKey: returnKeyCode, keyDown: true),
+            let returnUp = CGEvent(keyboardEventSource: source, virtualKey: returnKeyCode, keyDown: false)
+        else {
+            throw TextInjectorError.eventSourceUnavailable
+        }
+
+        returnDown.flags = []
+        returnUp.flags = []
+        returnDown.post(tap: .cgSessionEventTap)
+        try await Task.sleep(for: keyPressInterval)
+        returnUp.post(tap: .cgSessionEventTap)
     }
 }

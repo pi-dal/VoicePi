@@ -1,4 +1,5 @@
 import Foundation
+import VoicePiCore
 
 enum VolcengineRealtimeProtocolError: Error, LocalizedError {
     case invalidEndpoint
@@ -37,7 +38,10 @@ enum VolcengineRealtimeServerEvent: Equatable {
 
 enum VolcengineRealtimeProtocol {
     static let defaultWebSocketPath = "/api/v3/sauc/bigmodel"
+    static let v2PayAsYouGoWebSocketPath = "/api/v3/sauc/bigmodel_async"
+    static let v2AgentPlanWebSocketPath = "/api/v3/plan/sauc/bigmodel_async"
     static let defaultResourceID = "bigmodel"
+    static let v2ResourceID = "volc.seedasr.sauc.duration"
     static let pcmChunkSize = 3_200
     static let sampleRate = 16_000
     static let bitsPerSample = 16
@@ -82,7 +86,10 @@ enum VolcengineRealtimeProtocol {
         }
     }
 
-    static func normalizeWebSocketEndpoint(from raw: String) throws -> URL {
+    static func normalizeWebSocketEndpoint(
+        from raw: String,
+        configuration: RemoteASRConfiguration? = nil
+    ) throws -> URL {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw VolcengineRealtimeProtocolError.invalidEndpoint
@@ -112,7 +119,7 @@ enum VolcengineRealtimeProtocol {
             throw VolcengineRealtimeProtocolError.invalidEndpoint
         }
 
-        components.path = normalizedRealtimePath(from: components.path)
+        components.path = normalizedRealtimePath(from: components.path, configuration: configuration)
 
         guard let url = components.url else {
             throw VolcengineRealtimeProtocolError.invalidEndpoint
@@ -126,6 +133,19 @@ enum VolcengineRealtimeProtocol {
     ) throws -> [String: String] {
         let apiKey = configuration.trimmedAPIKey
         let appID = configuration.trimmedVolcengineAppID
+
+        if configuration.usesVolcengineSingleAPIKey {
+            let model = configuration.trimmedModel
+            let resourceID = (model.isEmpty || model == defaultResourceID) ? v2ResourceID : model
+            return [
+                "X-Api-Key": apiKey,
+                "X-Api-Resource-Id": resourceID,
+                "X-Api-Request-Id": requestID,
+                "X-Api-Connect-Id": requestID,
+                "X-Api-Sequence": "-1"
+            ]
+        }
+
         guard !apiKey.isEmpty, !appID.isEmpty else {
             throw VolcengineRealtimeProtocolError.invalidCredential
         }
@@ -142,30 +162,41 @@ enum VolcengineRealtimeProtocol {
 
     static func makeStartFrame(
         configuration: RemoteASRConfiguration,
-        requestID: String
+        requestID: String,
+        captureContext: ASRCaptureContext = .init()
     ) throws -> Data {
         var requestPayload: [String: Any] = [
             "model_name": configuration.trimmedModel.isEmpty ? defaultResourceID : configuration.trimmedModel,
             "enable_itn": true,
-            "enable_punc": true
+            "enable_punc": true,
+            "enable_ddc": true,
+            "enable_nonstream": true,
+            "result_type": "full",
+            "show_utterances": true
         ]
+        if let corpusJSON = ASRTokenEstimator.volcengineCorpusContextJSON(from: captureContext) {
+            requestPayload["corpus"] = ["context": corpusJSON]
+        }
         let effectivePrompt = configuration.effectivePrompt(for: .remoteVolcengineASR)
         if !effectivePrompt.isEmpty {
             requestPayload["context"] = effectivePrompt
         }
 
-        let payload: [String: Any] = [
-            "app": ["appid": configuration.trimmedVolcengineAppID],
+        var payload: [String: Any] = [
             "user": ["uid": requestID],
             "audio": [
                 "format": "pcm",
                 "sample_rate": sampleRate,
+                "rate": sampleRate,
                 "bits": bitsPerSample,
                 "channel": channels,
                 "codec": "raw"
             ],
             "request": requestPayload
         ]
+        if !configuration.trimmedVolcengineAppID.isEmpty {
+            payload["app"] = ["appid": configuration.trimmedVolcengineAppID]
+        }
 
         guard let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: []) else {
             throw VolcengineRealtimeProtocolError.serializationFailed
@@ -337,21 +368,26 @@ enum VolcengineRealtimeProtocol {
             return nil
         }
 
+        let decodedPayloadData: Data
         switch frame.compression {
         case .none:
-            break
+            decodedPayloadData = frame.payload
         case .gzip:
-            throw VolcengineRealtimeProtocolError.unsupportedCompression
+            do {
+                decodedPayloadData = try GzipCodec.decompress(frame.payload)
+            } catch {
+                throw VolcengineRealtimeProtocolError.invalidMessage
+            }
         }
 
         switch frame.serialization {
         case .none:
-            guard let json = parseJSONDictionary(from: frame.payload) else {
+            guard let json = parseJSONDictionary(from: decodedPayloadData) else {
                 return nil
             }
             return json
         case .json:
-            guard let json = parseJSONDictionary(from: frame.payload) else {
+            guard let json = parseJSONDictionary(from: decodedPayloadData) else {
                 throw VolcengineRealtimeProtocolError.invalidMessage
             }
             return json
@@ -512,8 +548,26 @@ enum VolcengineRealtimeProtocol {
         return trimmed
     }
 
-    private static func normalizedRealtimePath(from path: String) -> String {
+    private static func normalizedRealtimePath(
+        from path: String,
+        configuration: RemoteASRConfiguration? = nil
+    ) -> String {
         let normalizedPath = normalized(path: path)
+        if let configuration, configuration.usesVolcengineSingleAPIKey {
+            let v2Path = configuration.trimmedAPIKey.lowercased().hasPrefix("ark-")
+                ? v2AgentPlanWebSocketPath
+                : v2PayAsYouGoWebSocketPath
+            if normalizedPath.isEmpty {
+                return v2Path
+            }
+            switch normalizedPath {
+            case "/api/v3", "/api/v3/audio/transcriptions", "/audio/transcriptions", defaultWebSocketPath:
+                return v2Path
+            default:
+                return normalizedPath
+            }
+        }
+
         if normalizedPath.isEmpty {
             return defaultWebSocketPath
         }

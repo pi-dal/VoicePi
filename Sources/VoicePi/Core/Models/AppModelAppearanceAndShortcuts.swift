@@ -117,14 +117,27 @@ struct ActivationShortcut: Codable, Equatable {
         keyCodes.isEmpty && !modifierFlags.isEmpty
     }
 
+    var isBareEscapeShortcut: Bool {
+        keyCodes == [UInt16(kVK_Escape)] && modifierFlags.isEmpty
+    }
+
     var isRegisteredHotkeyCompatible: Bool {
         keyCodes.count == 1 &&
         !modifierFlags.isEmpty &&
         modifierFlags.isSubset(of: [.command, .option, .control, .shift])
     }
 
+    /// Temporary active-session cancel shortcuts may register bare Escape via Carbon without permissions.
+    var isCancelRegisteredHotkeyCompatible: Bool {
+        isRegisteredHotkeyCompatible || isBareEscapeShortcut
+    }
+
     var requiresInputMonitoring: Bool {
         !isEmpty && !isRegisteredHotkeyCompatible
+    }
+
+    var requiresInputMonitoringAsCancelShortcut: Bool {
+        !isEmpty && !isCancelRegisteredHotkeyCompatible
     }
 
     var isBareLetterShortcut: Bool {

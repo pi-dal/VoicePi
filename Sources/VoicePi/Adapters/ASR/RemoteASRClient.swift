@@ -1,4 +1,5 @@
 import Foundation
+import VoicePiCore
 
 enum RemoteASRClientError: LocalizedError, Equatable {
     case notConfigured
@@ -53,11 +54,48 @@ final class RemoteASRClient {
         self.session = session
     }
 
+    /// Warms up the TCP/TLS connection to the remote transcription endpoint while recording starts
+    /// so uploading after stop skips handshake latency.
+    func prewarmConnection(
+        for configuration: RemoteASRConfiguration,
+        backend: ASRBackend
+    ) {
+        guard backend == .remoteOpenAICompatible,
+              configuration.isConfigured(for: backend),
+              let baseURL = configuration.normalizedEndpoint,
+              let endpoint = Self.transcriptionsEndpoints(from: baseURL, backend: backend).first
+        else {
+            return
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 10
+        request.setValue("Bearer \(configuration.trimmedAPIKey)", forHTTPHeaderField: "Authorization")
+        session.dataTask(with: request) { _, _, _ in }.resume()
+    }
+
     func transcribe(
         audioFileURL: URL,
         language: SupportedLanguage,
         backend: ASRBackend,
         configuration: RemoteASRConfiguration
+    ) async throws -> String {
+        try await transcribe(
+            audioFileURL: audioFileURL,
+            language: language,
+            backend: backend,
+            configuration: configuration,
+            captureContext: .init()
+        )
+    }
+
+    func transcribe(
+        audioFileURL: URL,
+        language: SupportedLanguage,
+        backend: ASRBackend,
+        configuration: RemoteASRConfiguration,
+        captureContext: ASRCaptureContext
     ) async throws -> String {
         guard backend.isRemoteBackend else {
             throw RemoteASRClientError.unsupportedBackend
@@ -79,7 +117,7 @@ final class RemoteASRClient {
             audioFileURL: audioFileURL,
             model: configuration.trimmedModel,
             languageCode: language.remoteASRLanguageCode,
-            prompt: configuration.effectivePrompt(for: backend)
+            prompt: configuration.effectivePrompt(for: backend, captureContext: captureContext)
         )
         var lastStatusCode: Int?
         var lastErrorMessage: String?
@@ -365,7 +403,10 @@ final class RemoteASRClient {
                 workspace: nil
             )
         case .remoteVolcengineASR:
-            websocketURL = try VolcengineRealtimeProtocol.normalizeWebSocketEndpoint(from: baseURL.absoluteString)
+            websocketURL = try VolcengineRealtimeProtocol.normalizeWebSocketEndpoint(
+                from: baseURL.absoluteString,
+                configuration: configuration
+            )
             headers = try VolcengineRealtimeProtocol.makeHandshakeHeaders(
                 configuration: configuration,
                 requestID: UUID().uuidString

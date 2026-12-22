@@ -46,6 +46,20 @@ extension StatusBarController {
         menu.addItem(languageRoot)
         self.languageMenu = languageMenu
 
+        let microphoneRoot = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
+        let microphoneMenu = NSMenu(title: "Microphone")
+        microphoneMenu.delegate = self
+        microphoneRoot.submenu = microphoneMenu
+        menu.addItem(microphoneRoot)
+        self.microphoneMenu = microphoneMenu
+
+        let dictationRoot = NSMenuItem(title: "Dictation", action: nil, keyEquivalent: "")
+        let dictationMenu = NSMenu(title: "Dictation")
+        dictationMenu.delegate = self
+        dictationRoot.submenu = dictationMenu
+        menu.addItem(dictationRoot)
+        self.dictationMenu = dictationMenu
+
         let llmRoot = NSMenuItem(title: "Text Processing", action: nil, keyEquivalent: "")
         let llmMenu = NSMenu(title: "Text Processing")
         llmMenu.delegate = self
@@ -94,9 +108,118 @@ extension StatusBarController {
         self.statusItem.menu = menu
 
         needsLanguageMenuRebuild = true
+        needsDictationMenuRebuild = true
         needsLLMMenuRebuild = true
         needsStatusSummaryRefresh = true
         refreshAll()
+    }
+
+    func rebuildMicrophoneMenu() {
+        guard let microphoneMenu else { return }
+        microphoneMenu.removeAllItems()
+
+        let devices = AudioInputDevices.availableInputDevices()
+        let defaultName = AudioInputDevices.defaultInputDeviceName()
+        let resolved = AudioInputDevices.resolveSelection(
+            preferredUID: model.preferredMicrophoneUID,
+            preferredName: model.preferredMicrophoneName,
+            availableDevices: devices,
+            defaultInputName: defaultName
+        )
+
+        let systemDefaultTitle = defaultName.map { "System Default (\($0))" } ?? "System Default"
+        let defaultItem = NSMenuItem(
+            title: systemDefaultTitle,
+            action: #selector(selectMicrophoneFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        defaultItem.target = self
+        defaultItem.representedObject = ["uid": "", "name": ""]
+        defaultItem.state = model.preferredMicrophoneUID.isEmpty ? .on : .off
+        microphoneMenu.addItem(defaultItem)
+
+        if !devices.isEmpty || resolved.isSelectedDeviceDisconnected {
+            microphoneMenu.addItem(.separator())
+        }
+
+        for device in devices {
+            let item = NSMenuItem(
+                title: device.name,
+                action: #selector(selectMicrophoneFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = ["uid": device.uid, "name": device.name]
+            item.state = (resolved.activeDevice?.uid == device.uid) ? .on : .off
+            microphoneMenu.addItem(item)
+        }
+
+        if resolved.isSelectedDeviceDisconnected {
+            let disconnectedItem = NSMenuItem(title: resolved.displayLabel, action: nil, keyEquivalent: "")
+            disconnectedItem.isEnabled = false
+            disconnectedItem.state = .on
+            microphoneMenu.addItem(disconnectedItem)
+        }
+    }
+
+    func rebuildDictationMenu() {
+        guard let dictationMenu else { return }
+        needsDictationMenuRebuild = false
+        dictationMenu.removeAllItems()
+
+        let triggerHeader = NSMenuItem(title: "Trigger Mode", action: nil, keyEquivalent: "")
+        triggerHeader.isEnabled = false
+        dictationMenu.addItem(triggerHeader)
+
+        for mode in ActivationTriggerMode.allCases {
+            let item = NSMenuItem(
+                title: "\(mode.title) — \(mode.shortDescription)",
+                action: #selector(selectTriggerModeFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = (model.activationTriggerMode == mode) ? .on : .off
+            dictationMenu.addItem(item)
+        }
+
+        dictationMenu.addItem(.separator())
+
+        let contextItem = NSMenuItem(
+            title: "Send Window Context to ASR",
+            action: #selector(toggleSendWindowContextFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        contextItem.target = self
+        contextItem.state = model.sendWindowContext ? .on : .off
+        dictationMenu.addItem(contextItem)
+
+        let spacingItem = NSMenuItem(
+            title: "Space Between CJK & English",
+            action: #selector(toggleCJKSpacingFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        spacingItem.target = self
+        spacingItem.state = model.spaceBetweenCJKAndLatin ? .on : .off
+        dictationMenu.addItem(spacingItem)
+
+        let muteItem = NSMenuItem(
+            title: "Mute System Audio While Recording",
+            action: #selector(toggleMuteAudioWhileRecordingFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        muteItem.target = self
+        muteItem.state = model.muteAudioWhileRecording ? .on : .off
+        dictationMenu.addItem(muteItem)
+
+        let returnItem = NSMenuItem(
+            title: "Press Return After Paste",
+            action: #selector(togglePressReturnAfterPasteFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        returnItem.target = self
+        returnItem.state = model.pressReturnAfterPaste ? .on : .off
+        dictationMenu.addItem(returnItem)
     }
 
     func rebuildLanguageMenu() {

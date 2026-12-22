@@ -249,8 +249,8 @@ struct SettingsPresentationTests {
 
     @Test
     @MainActor
-    func homePresentationExplainsThatEscapeCancelShortcutNeedsAdvancedPermissions() {
-        let defaults = UserDefaults(suiteName: "VoicePiTests.homePresentationExplainsThatEscapeCancelShortcutNeedsAdvancedPermissions.\(UUID().uuidString)")!
+    func homePresentationExplainsThatEscapeCancelShortcutNeedsNoExtraPermissions() {
+        let defaults = UserDefaults(suiteName: "VoicePiTests.homePresentationExplainsThatEscapeCancelShortcutNeedsNoExtraPermissions.\(UUID().uuidString)")!
         let model = AppModel(defaults: defaults)
         model.setCancelShortcut(ActivationShortcut(keyCodes: [53], modifierFlagsRawValue: 0))
 
@@ -262,7 +262,7 @@ struct SettingsPresentationTests {
         #expect(presentation.cancelShortcutSummary == "Cancel shortcut: Escape")
         #expect(
             presentation.cancelShortcutHint
-                == "Current cancel shortcut: ⎋. Click above to change it. Escape is an advanced global key. It requires Input Monitoring for listening, and Accessibility lets VoicePi suppress it before the frontmost app also handles Escape."
+                == "Current cancel shortcut: ⎋. Click above to change it. Escape is registered temporarily only while dictation is active and works without Input Monitoring or Accessibility."
         )
     }
 
@@ -377,7 +377,7 @@ struct SettingsPresentationTests {
         )
         #expect(
             PermissionsCopy.escapeCancelShortcutHint
-                == "Current cancel shortcut: %@. Click above to change it. Escape is an advanced global key. It requires Input Monitoring for listening, and Accessibility lets VoicePi suppress it before the frontmost app also handles Escape."
+                == "Current cancel shortcut: %@. Click above to change it. Escape is registered temporarily only while dictation is active and works without Input Monitoring or Accessibility."
         )
     }
 }

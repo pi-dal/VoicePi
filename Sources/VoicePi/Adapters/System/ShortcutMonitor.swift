@@ -41,6 +41,27 @@ enum ShortcutMonitorMode: Equatable {
 }
 
 final class ShortcutMonitor {
+    enum TapHealthAction: Equatable {
+        case healthy
+        case waitingForSecureInput
+        case reenable
+        case recreate
+    }
+
+    static func evaluateTapHealth(
+        isTapEnabled: Bool,
+        isSecureEventInputEnabled: Bool,
+        consecutiveFailures: Int
+    ) -> TapHealthAction {
+        if isTapEnabled {
+            return .healthy
+        }
+        if isSecureEventInputEnabled {
+            return .waitingForSecureInput
+        }
+        return consecutiveFailures >= 2 ? .recreate : .reenable
+    }
+
     weak var delegate: ShortcutMonitorDelegate?
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
@@ -62,6 +83,8 @@ final class ShortcutMonitor {
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private var tapWatchdogTimer: Timer?
+    private var consecutiveTapRecoveryFailures = 0
     private(set) var isMonitoring = false
     private var currentFlags: CGEventFlags = []
     private var monitorState = ShortcutMonitorState(shortcut: .default)
@@ -145,10 +168,58 @@ final class ShortcutMonitor {
         }
 
         CGEvent.tapEnable(tap: tap, enable: true)
+        consecutiveTapRecoveryFailures = 0
+        startTapWatchdog()
         return true
     }
 
+    private func startTapWatchdog() {
+        stopTapWatchdog()
+        guard !RuntimeEnvironment.isRunningTests else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.checkTapHealth()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        tapWatchdogTimer = timer
+    }
+
+    private func stopTapWatchdog() {
+        tapWatchdogTimer?.invalidate()
+        tapWatchdogTimer = nil
+    }
+
+    private func checkTapHealth() {
+        guard let tap = eventTap else {
+            stopTapWatchdog()
+            return
+        }
+        let action = Self.evaluateTapHealth(
+            isTapEnabled: CGEvent.tapIsEnabled(tap: tap),
+            isSecureEventInputEnabled: IsSecureEventInputEnabled(),
+            consecutiveFailures: consecutiveTapRecoveryFailures
+        )
+        switch action {
+        case .healthy:
+            consecutiveTapRecoveryFailures = 0
+        case .waitingForSecureInput:
+            resetTrackingState()
+        case .reenable:
+            resetTrackingState()
+            CGEvent.tapEnable(tap: tap, enable: true)
+            if CGEvent.tapIsEnabled(tap: tap) {
+                consecutiveTapRecoveryFailures = 0
+            } else {
+                consecutiveTapRecoveryFailures += 1
+            }
+        case .recreate:
+            resetTrackingState()
+            consecutiveTapRecoveryFailures = 0
+            reinstallEventTapForUpdatedMask()
+        }
+    }
+
     private func reinstallEventTapForUpdatedMask() {
+        stopTapWatchdog()
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -163,6 +234,9 @@ final class ShortcutMonitor {
 
     func stop() {
         guard isMonitoring || eventTap != nil else { return }
+
+        stopTapWatchdog()
+        consecutiveTapRecoveryFailures = 0
 
         if let tapDisabler {
             tapDisabler(self)

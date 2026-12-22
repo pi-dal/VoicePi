@@ -5,6 +5,7 @@ import ApplicationServices
 import Combine
 import Foundation
 import Speech
+import VoicePiCore
 
 extension AppController {
     static let shortcutMonitoringFailureMessage =
@@ -176,15 +177,13 @@ extension AppController {
     }
 
     static func escapeCancelMonitorPlan(
-        inputMonitoringState: AuthorizationState,
-        accessibilityState: AuthorizationState
+        inputMonitoringState _: AuthorizationState,
+        accessibilityState _: AuthorizationState
     ) -> HotkeyMonitorPlan {
-        guard accessibilityState == .granted, inputMonitoringState == .granted else {
-            return HotkeyMonitorPlan(strategy: nil, statusMessage: nil)
-        }
-
-        return HotkeyMonitorPlan(
-            strategy: .eventTap(.listenAndSuppress),
+        // Temporary Carbon RegisterEventHotKey(kVK_Escape, 0) intercepts bare Escape
+        // during active capture/processing without Input Monitoring or Accessibility.
+        HotkeyMonitorPlan(
+            strategy: .registeredHotkey,
             statusMessage: nil
         )
     }
@@ -350,11 +349,34 @@ extension AppController {
         return workflowOverride != .externalProcessorShortcut
     }
 
+    static func formatTranscriptForOutput(
+        _ text: String,
+        spaceBetweenCJKAndLatin: Bool
+    ) -> String {
+        spaceBetweenCJKAndLatin ? CJKSpacing.apply(text) : text
+    }
+
     static func transcriptDeliveryRoute(
         for text: String,
         targetInspection: EditableTextTargetInspection
     ) -> TranscriptDelivery.Route {
         TranscriptDelivery.route(for: text, targetInspection: targetInspection)
+    }
+
+    static func transcriptDeliveryRoute(
+        for text: String,
+        targetInspection: EditableTextTargetInspection,
+        isSecureEventInputEnabled: Bool,
+        expectedApplicationPID: pid_t?,
+        currentApplicationPID: pid_t?
+    ) -> TranscriptDelivery.Route {
+        TranscriptDelivery.route(
+            for: text,
+            targetInspection: targetInspection,
+            isSecureEventInputEnabled: isSecureEventInputEnabled,
+            expectedApplicationPID: expectedApplicationPID,
+            currentApplicationPID: currentApplicationPID
+        )
     }
 
     static func shouldPresentResultReviewPanel(

@@ -109,6 +109,9 @@ final class RecordingSessionCoordinator {
     func clearActiveRecordingWorkflowState() {
         activeRecordingWorkflowOverride = nil
         activeCapturedSourceSnapshot = nil
+        appController?.activeRecordingFrontmostPID = nil
+        appController?.activeASRContextTask?.cancel()
+        appController?.activeASRContextTask = nil
         activeRecordingLatencyTrace = nil
         activeFloatingRefiningPresentationStartedAt = nil
         appController?.lastResolvedRefinementPromptPresetID = nil
@@ -123,6 +126,7 @@ final class RecordingSessionCoordinator {
         recordingStartupTask = nil
         latestTranscript = ""
         speechRecorder?.cancelImmediately()
+        appController?.systemAudioMuter.restore()
 
         Task { @MainActor [weak self] in
             await self?.appController?.realtimeASRSessionCoordinator.close()
@@ -144,6 +148,7 @@ final class RecordingSessionCoordinator {
 
         appController?.processingTask?.cancel()
         appController?.processingTask = nil
+        appController?.systemAudioMuter.restore()
         appController?.cancelPostInjectionLearning()
         appController?.clearResultReviewState()
         appController?.isProcessingRelease = false

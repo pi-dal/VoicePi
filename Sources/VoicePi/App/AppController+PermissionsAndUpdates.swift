@@ -293,7 +293,7 @@ extension AppController {
             accessibilityState: resolvedAccessibilityState
         )
 
-        let fallbackPlanAfterRegistrationFailure = model.cancelShortcut.isRegisteredHotkeyCompatible
+        let fallbackPlanAfterRegistrationFailure = model.cancelShortcut.isCancelRegisteredHotkeyCompatible
             ? Self.hotkeyMonitorFallbackPlanAfterRegistrationFailure(
                 shortcut: model.cancelShortcut,
                 inputMonitoringState: resolvedInputMonitoringState,
@@ -383,11 +383,15 @@ extension AppController {
         InputMonitoringAccess.authorizationState()
     }
 
-    func requestInputMonitoringPermissionIfNeededAfterShortcutUpdate(_ shortcut: ActivationShortcut) {
+    func requestInputMonitoringPermissionIfNeededAfterShortcutUpdate(
+        _ shortcut: ActivationShortcut,
+        isCancelShortcut: Bool = false
+    ) {
         let inputMonitoringState = currentInputMonitoringAuthorizationState()
         guard Self.shouldRequestInputMonitoringAfterShortcutUpdate(
             updatedShortcut: shortcut,
-            inputMonitoringState: inputMonitoringState
+            inputMonitoringState: inputMonitoringState,
+            isCancelShortcut: isCancelShortcut
         ) else {
             return
         }

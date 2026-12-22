@@ -96,7 +96,7 @@ enum PermissionsCopy {
         "Current cancel shortcut: %@. Click above to change it. Advanced shortcuts require Input Monitoring. Accessibility lets VoicePi suppress it before it reaches the frontmost app."
 
     static let escapeCancelShortcutHint =
-        "Current cancel shortcut: %@. Click above to change it. Escape is an advanced global key. It requires Input Monitoring for listening, and Accessibility lets VoicePi suppress it before the frontmost app also handles Escape."
+        "Current cancel shortcut: %@. Click above to change it. Escape is registered temporarily only while dictation is active and works without Input Monitoring or Accessibility."
 
     static let unsetModeShortcutHint =
         "Mode-switch shortcut is not set. Click the field above and press a combination to enable quick cycling between Disabled, Refinement, and Translate."

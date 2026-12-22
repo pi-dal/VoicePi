@@ -1,4 +1,5 @@
 import Foundation
+import VoicePiCore
 
 actor RealtimeASRSessionCoordinator {
     enum State: Equatable {
@@ -38,6 +39,7 @@ actor RealtimeASRSessionCoordinator {
     private var connectTask: Task<Void, Never>?
     private var callbacks: Callbacks?
     private var hasReportedTerminalError = false
+    private var latestPartialText = ""
     private var latestFinalText = ""
     private var preconnectBuffer = RealtimeASRPreconnectBuffer(byteLimit: preconnectBufferByteLimit)
     private var didCaptureFallbackAudio = false
@@ -83,10 +85,19 @@ actor RealtimeASRSessionCoordinator {
         )
     }
 
+    func latestRecognizedText() -> String {
+        let trimmedFinal = latestFinalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedFinal.isEmpty {
+            return trimmedFinal
+        }
+        return latestPartialText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func start(
         configuration: RemoteASRConfiguration,
         backend: ASRBackend,
         language: SupportedLanguage,
+        contextProvider: (@Sendable () async -> ASRCaptureContext)? = nil,
         callbacks: Callbacks
     ) async throws {
         guard state == .idle else {
@@ -95,6 +106,7 @@ actor RealtimeASRSessionCoordinator {
 
         self.callbacks = callbacks
         self.hasReportedTerminalError = false
+        self.latestPartialText = ""
         self.latestFinalText = ""
         self.preconnectBuffer.reset()
         self.didCaptureFallbackAudio = false
@@ -121,7 +133,13 @@ actor RealtimeASRSessionCoordinator {
 
         connectTask = Task { [weak self] in
             guard let self else { return }
-            await self.runConnect(configuration: configuration, backend: backend, language: language, client: client)
+            await self.runConnect(
+                configuration: configuration,
+                backend: backend,
+                language: language,
+                contextProvider: contextProvider,
+                client: client
+            )
         }
     }
 
@@ -221,13 +239,26 @@ actor RealtimeASRSessionCoordinator {
         configuration: RemoteASRConfiguration,
         backend: ASRBackend,
         language: SupportedLanguage,
+        contextProvider: (@Sendable () async -> ASRCaptureContext)?,
         client: RemoteASRStreamingClient
     ) async {
+        let captureContext: ASRCaptureContext
+        if let contextProvider {
+            captureContext = await contextProvider()
+        } else {
+            captureContext = .init()
+        }
+
+        guard state == .recordingAndConnecting else {
+            return
+        }
+
         do {
             try await client.connect(
                 configuration: configuration,
                 backend: backend,
-                language: language
+                language: language,
+                captureContext: captureContext
             )
         } catch {
             if case let asrError as RemoteASRStreamingError = error, asrError == .cancelled {
@@ -305,6 +336,10 @@ actor RealtimeASRSessionCoordinator {
         switch event {
         case .partial(let text):
             guard isRealtimeStreamingReady else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                latestPartialText = trimmed
+            }
             await callbacks.onPartial(text)
         case .final(let text):
             latestFinalText = text

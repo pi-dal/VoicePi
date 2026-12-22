@@ -6,6 +6,7 @@ import Combine
 import Foundation
 import os
 import Speech
+import VoicePiCore
 
 @MainActor
 extension AppController {
@@ -33,12 +34,22 @@ extension AppController {
 
                 do {
                     let transcript = try await realtimeASRSessionCoordinator.stopAndResolveFinal()
-                    return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        return trimmed
+                    }
+                    let partialFallback = await realtimeASRSessionCoordinator.latestRecognizedText()
+                    return partialFallback.isEmpty ? localFallback : partialFallback
                 } catch let error as RemoteASRStreamingError where error == .cancelled {
                     return ""
                 } catch {
+                    let partialFallback = await realtimeASRSessionCoordinator.latestRecognizedText()
                     await realtimeASRSessionCoordinator.close()
-                    return await resolveBatchTranscriptAfterRecording(localFallback: localFallback)
+                    let batchTranscript = await resolveBatchTranscriptAfterRecording(
+                        localFallback: partialFallback.isEmpty ? localFallback : partialFallback
+                    )
+                    let trimmedBatch = batchTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmedBatch.isEmpty ? partialFallback : trimmedBatch
                 }
             }
         }
@@ -49,12 +60,14 @@ extension AppController {
     func resolveBatchTranscriptAfterRecording(localFallback: String) async -> String {
         let resolvedAudioURL = speechRecorder.materializeFallbackWAVFileIfNeeded()
             ?? speechRecorder.latestAudioFileURL
+        let captureContext = await (activeASRContextTask?.value ?? .init())
         return await AppWorkflowSupport.resolveTranscriptAfterRecording(
             backend: model.asrBackend,
             localFallback: localFallback,
             audioURL: resolvedAudioURL,
             language: model.selectedLanguage,
             configuration: model.remoteASRConfiguration,
+            captureContext: captureContext,
             remoteASR: remoteASRClient,
             onPresentation: { [weak self] presentation in
                 guard let self else { return }
@@ -106,15 +119,22 @@ extension AppController {
             }
         )
 
+        let contextTask = activeASRContextTask
+        let contextProvider: (@Sendable () async -> ASRCaptureContext)? = contextTask.map { task in
+            { @Sendable in await task.value }
+        }
+
         do {
             try await realtimeASRSessionCoordinator.start(
                 configuration: model.remoteASRConfiguration,
                 backend: model.asrBackend,
                 language: model.selectedLanguage,
+                contextProvider: contextProvider,
                 callbacks: callbacks
             )
             try await speechRecorder.startRecording(
                 mode: .captureOnly,
+                preferredMicrophoneUID: model.preferredMicrophoneUID,
                 onCapturedAudioFrame: { frame in
                     framePump.submit(frame)
                 }
@@ -143,8 +163,12 @@ extension AppController {
         level: CGFloat,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
+        let displayTranscript = Self.formatTranscriptForOutput(
+            transcript,
+            spaceBetweenCJKAndLatin: model.spaceBetweenCJKAndLatin
+        )
         switch realtimeOverlayUpdateGate.consume(
-            transcript: transcript,
+            transcript: displayTranscript,
             level: level,
             now: now
         ) {
@@ -173,6 +197,7 @@ extension AppController {
         if speechRecorder.isRecording {
             speechRecorder.cancelImmediately()
         }
+        systemAudioMuter.restore()
         activeRecordingStartedAt = nil
 
         isStartingRecording = false

@@ -6,6 +6,7 @@ final class RegisteredHotkeyMonitor {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
     let hotKeyIdentifier: UInt32
+    let allowBareEscape: Bool
 
     var shortcut: ActivationShortcut = .default {
         didSet {
@@ -16,6 +17,11 @@ final class RegisteredHotkeyMonitor {
                 _ = start()
             }
         }
+    }
+
+    var canRegisterCurrentShortcut: Bool {
+        (shortcut.isRegisteredHotkeyCompatible || (allowBareEscape && shortcut.isBareEscapeShortcut))
+            && shortcut.keyCode != nil
     }
 
     private(set) var isMonitoring = false
@@ -36,10 +42,12 @@ final class RegisteredHotkeyMonitor {
 
     init(
         hotKeyIdentifier: UInt32 = RegisteredHotkeyMonitor.allocateHotKeyIdentifier(),
+        allowBareEscape: Bool = false,
         hotKeyBootstrapper: ((RegisteredHotkeyMonitor) -> Bool)? = nil,
         hotKeyDisabler: ((RegisteredHotkeyMonitor) -> Void)? = nil
     ) {
         self.hotKeyIdentifier = hotKeyIdentifier
+        self.allowBareEscape = allowBareEscape
         self.hotKeyBootstrapper = hotKeyBootstrapper
         self.hotKeyDisabler = hotKeyDisabler
     }
@@ -72,7 +80,7 @@ final class RegisteredHotkeyMonitor {
 
     private func installHotKey() -> Bool {
         guard hotKeyRef == nil, handlerRef == nil else { return true }
-        guard shortcut.isRegisteredHotkeyCompatible, let keyCode = shortcut.keyCode else {
+        guard canRegisterCurrentShortcut, let keyCode = shortcut.keyCode else {
             return false
         }
 

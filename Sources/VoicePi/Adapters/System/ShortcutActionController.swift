@@ -37,7 +37,11 @@ final class ShortcutActionController {
 
     private let listenOnlyMonitor = ShortcutMonitor(mode: .listenOnly)
     private let combinedMonitor = ShortcutMonitor(mode: .listenAndSuppress)
-    private let registeredHotkeyMonitor = RegisteredHotkeyMonitor()
+    private let registeredHotkeyMonitor: RegisteredHotkeyMonitor
+
+    init(allowBareEscape: Bool = false) {
+        self.registeredHotkeyMonitor = RegisteredHotkeyMonitor(allowBareEscape: allowBareEscape)
+    }
 
     func stop() {
         registeredHotkeyMonitor.stop()

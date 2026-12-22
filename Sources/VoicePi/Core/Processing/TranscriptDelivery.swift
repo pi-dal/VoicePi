@@ -17,8 +17,34 @@ enum TranscriptDelivery {
         for text: String,
         targetInspection: EditableTextTargetInspection
     ) -> Route {
+        route(
+            for: text,
+            targetInspection: targetInspection,
+            isSecureEventInputEnabled: false,
+            expectedApplicationPID: nil,
+            currentApplicationPID: nil
+        )
+    }
+
+    static func route(
+        for text: String,
+        targetInspection: EditableTextTargetInspection,
+        isSecureEventInputEnabled: Bool,
+        expectedApplicationPID: pid_t?,
+        currentApplicationPID: pid_t?
+    ) -> Route {
         guard hasNonWhitespace(text) else {
             return .emptyResult
+        }
+
+        if isSecureEventInputEnabled {
+            return .fallbackPanel
+        }
+
+        if let expectedApplicationPID,
+           let currentApplicationPID,
+           expectedApplicationPID != currentApplicationPID {
+            return .fallbackPanel
         }
 
         switch targetInspection {

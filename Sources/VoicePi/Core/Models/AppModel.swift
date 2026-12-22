@@ -151,6 +151,44 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published var activationTriggerMode: ActivationTriggerMode {
+        didSet {
+            guard !isApplyingPersistedState, oldValue != activationTriggerMode else { return }
+            persistFileConfiguration { $0.hotkeys.triggerMode = activationTriggerMode }
+        }
+    }
+
+    @Published var sendWindowContext: Bool {
+        didSet {
+            guard !isApplyingPersistedState, oldValue != sendWindowContext else { return }
+            persistFileConfiguration { $0.asr.sendWindowContext = sendWindowContext }
+        }
+    }
+
+    @Published var spaceBetweenCJKAndLatin: Bool {
+        didSet {
+            guard !isApplyingPersistedState, oldValue != spaceBetweenCJKAndLatin else { return }
+            persistFileConfiguration { $0.text.spaceBetweenCJKAndLatin = spaceBetweenCJKAndLatin }
+        }
+    }
+
+    @Published var muteAudioWhileRecording: Bool {
+        didSet {
+            guard !isApplyingPersistedState, oldValue != muteAudioWhileRecording else { return }
+            persistFileConfiguration { $0.app.muteAudioWhileRecording = muteAudioWhileRecording }
+        }
+    }
+
+    @Published var pressReturnAfterPaste: Bool {
+        didSet {
+            guard !isApplyingPersistedState, oldValue != pressReturnAfterPaste else { return }
+            persistFileConfiguration { $0.app.pressReturnAfterPaste = pressReturnAfterPaste }
+        }
+    }
+
+    @Published var preferredMicrophoneUID: String
+    @Published var preferredMicrophoneName: String
+
     @Published var overlayState: OverlayState = .init()
     @Published var recordingState: RecordingState = .idle
     @Published var errorState: AppErrorState?
@@ -309,6 +347,13 @@ final class AppModel: ObservableObject {
             volcengineAppID: initialConfiguration.asr.remote.volcengineAppID
         )
         self.interfaceTheme = initialConfiguration.app.interfaceTheme
+        self.activationTriggerMode = initialConfiguration.hotkeys.triggerMode
+        self.sendWindowContext = initialConfiguration.asr.sendWindowContext
+        self.spaceBetweenCJKAndLatin = initialConfiguration.text.spaceBetweenCJKAndLatin
+        self.muteAudioWhileRecording = initialConfiguration.app.muteAudioWhileRecording
+        self.pressReturnAfterPaste = initialConfiguration.app.pressReturnAfterPaste
+        self.preferredMicrophoneUID = initialConfiguration.app.preferredMicrophoneUID
+        self.preferredMicrophoneName = initialConfiguration.app.preferredMicrophoneName
 
         self.lastPersistedUserPrompt = persistedUserPrompt
 
@@ -491,6 +536,7 @@ final class AppModel: ObservableObject {
             if interfaceTheme != updatedConfiguration.app.interfaceTheme {
                 interfaceTheme = updatedConfiguration.app.interfaceTheme
             }
+            applyDictationPreferences(from: updatedConfiguration)
             isApplyingPersistedState = false
 
             refreshDictionaryState()
@@ -499,6 +545,13 @@ final class AppModel: ObservableObject {
             isApplyingPersistedState = false
             presentError("Configuration reload failed: \(error.localizedDescription)")
         }
+    }
+
+    func setPreferredMicrophoneState(uid: String, name: String) {
+        isApplyingPersistedState = true
+        preferredMicrophoneUID = uid
+        preferredMicrophoneName = name
+        isApplyingPersistedState = false
     }
 
     func saveExternalProcessorState(

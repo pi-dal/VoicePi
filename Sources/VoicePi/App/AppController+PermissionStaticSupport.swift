@@ -98,7 +98,7 @@ extension AppController {
         activationShortcut.requiresInputMonitoring
             || modeCycleShortcut.requiresInputMonitoring
             || processorShortcut.requiresInputMonitoring
-            || cancelShortcut.requiresInputMonitoring
+            || cancelShortcut.requiresInputMonitoringAsCancelShortcut
             || promptCycleShortcut.requiresInputMonitoring
     }
 
@@ -128,10 +128,13 @@ extension AppController {
 
     static func shouldRequestInputMonitoringAfterShortcutUpdate(
         updatedShortcut: ActivationShortcut,
-        inputMonitoringState: AuthorizationState
+        inputMonitoringState: AuthorizationState,
+        isCancelShortcut: Bool = false
     ) -> Bool {
-        updatedShortcut.requiresInputMonitoring &&
-        inputMonitoringState != .granted
+        let requiresPermission = isCancelShortcut
+            ? updatedShortcut.requiresInputMonitoringAsCancelShortcut
+            : updatedShortcut.requiresInputMonitoring
+        return requiresPermission && inputMonitoringState != .granted
     }
 
     static func inputMonitoringLaunchAction(

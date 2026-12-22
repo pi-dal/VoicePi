@@ -37,6 +37,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     var menu: NSMenu?
     weak var languageMenu: NSMenu?
+    weak var microphoneMenu: NSMenu?
+    weak var dictationMenu: NSMenu?
     weak var llmMenu: NSMenu?
     weak var statusMenuItem: NSMenuItem?
     weak var languageStatusMenuItem: NSMenuItem?
@@ -54,6 +56,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var transientStatus: String?
     private var promptDestinationInspector = PromptDestinationInspector()
     var needsLanguageMenuRebuild = true
+    var needsDictationMenuRebuild = true
     var needsLLMMenuRebuild = true
     var needsStatusSummaryRefresh = true
 
@@ -121,6 +124,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     func refreshAll() {
         refreshStatusItemAppearance()
         needsLanguageMenuRebuild = true
+        needsDictationMenuRebuild = true
         needsLLMMenuRebuild = true
         needsStatusSummaryRefresh = true
         shortcutMenuItem?.title = shortcutMenuTitle()
@@ -164,6 +168,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             if needsLanguageMenuRebuild {
                 rebuildLanguageMenu()
             }
+        } else if menu === microphoneMenu {
+            rebuildMicrophoneMenu()
+        } else if menu === dictationMenu {
+            if needsDictationMenuRebuild {
+                rebuildDictationMenu()
+            }
         } else if menu === llmMenu {
             if needsLLMMenuRebuild {
                 rebuildLLMMenu()
@@ -199,7 +209,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     func shortcutMenuTitle() -> String {
-        "Press \(model.activationShortcut.menuTitle) to Start / Press Again to Paste"
+        let keyTitle = model.activationShortcut.menuTitle
+        switch model.activationTriggerMode {
+        case .tap:
+            return "Press \(keyTitle) to Start / Press Again to Paste"
+        case .hold:
+            return "Hold \(keyTitle) to Speak / Release to Paste"
+        case .doubleTap:
+            return "Double-Tap \(keyTitle) to Start / Tap to Paste"
+        }
     }
 
     func refreshStatusSummary() {
@@ -338,6 +356,54 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 ?? "No update handler is available."
             self.setTransientStatus(status)
         }
+    }
+
+    @objc
+    func selectMicrophoneFromMenu(_ sender: NSMenuItem) {
+        guard let selection = sender.representedObject as? [String: String] else { return }
+        let uid = selection["uid"] ?? ""
+        let name = selection["name"] ?? ""
+        model.setPreferredMicrophone(uid: uid, name: name)
+        setTransientStatus(uid.isEmpty ? "Microphone: System Default" : "Microphone: \(name)")
+    }
+
+    @objc
+    func selectTriggerModeFromMenu(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let mode = ActivationTriggerMode(rawValue: rawValue)
+        else { return }
+        model.setActivationTriggerMode(mode)
+        needsDictationMenuRebuild = true
+        shortcutMenuItem?.title = shortcutMenuTitle()
+        setTransientStatus("Trigger Mode: \(mode.title)")
+    }
+
+    @objc
+    func toggleSendWindowContextFromMenu(_ sender: NSMenuItem) {
+        model.setSendWindowContext(!model.sendWindowContext)
+        needsDictationMenuRebuild = true
+        setTransientStatus(model.sendWindowContext ? "ASR Window Context: On" : "ASR Window Context: Off")
+    }
+
+    @objc
+    func toggleCJKSpacingFromMenu(_ sender: NSMenuItem) {
+        model.setSpaceBetweenCJKAndLatin(!model.spaceBetweenCJKAndLatin)
+        needsDictationMenuRebuild = true
+        setTransientStatus(model.spaceBetweenCJKAndLatin ? "CJK/English Spacing: On" : "CJK/English Spacing: Off")
+    }
+
+    @objc
+    func toggleMuteAudioWhileRecordingFromMenu(_ sender: NSMenuItem) {
+        model.setMuteAudioWhileRecording(!model.muteAudioWhileRecording)
+        needsDictationMenuRebuild = true
+        setTransientStatus(model.muteAudioWhileRecording ? "Mute While Recording: On" : "Mute While Recording: Off")
+    }
+
+    @objc
+    func togglePressReturnAfterPasteFromMenu(_ sender: NSMenuItem) {
+        model.setPressReturnAfterPaste(!model.pressReturnAfterPaste)
+        needsDictationMenuRebuild = true
+        setTransientStatus(model.pressReturnAfterPaste ? "Press Return After Paste: On" : "Press Return After Paste: Off")
     }
 
     @objc

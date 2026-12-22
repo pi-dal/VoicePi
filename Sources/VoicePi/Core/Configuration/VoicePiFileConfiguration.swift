@@ -30,31 +30,73 @@ struct VoicePiFileConfiguration: Codable, Equatable {
     struct AppSection: Codable, Equatable {
         var language: SupportedLanguage
         var interfaceTheme: InterfaceTheme
+        var preferredMicrophoneUID: String
+        var preferredMicrophoneName: String
+        var muteAudioWhileRecording: Bool
+        var pressReturnAfterPaste: Bool
 
         init(
             language: SupportedLanguage = .simplifiedChinese,
-            interfaceTheme: InterfaceTheme = .system
+            interfaceTheme: InterfaceTheme = .system,
+            preferredMicrophoneUID: String = "",
+            preferredMicrophoneName: String = "",
+            muteAudioWhileRecording: Bool = false,
+            pressReturnAfterPaste: Bool = false
         ) {
             self.language = language
             self.interfaceTheme = interfaceTheme
+            self.preferredMicrophoneUID = preferredMicrophoneUID
+            self.preferredMicrophoneName = preferredMicrophoneName
+            self.muteAudioWhileRecording = muteAudioWhileRecording
+            self.pressReturnAfterPaste = pressReturnAfterPaste
         }
 
         private enum CodingKeys: String, CodingKey {
             case language
             case interfaceTheme = "interface_theme"
+            case preferredMicrophoneUID = "preferred_microphone_uid"
+            case preferredMicrophoneName = "preferred_microphone_name"
+            case muteAudioWhileRecording = "mute_audio_while_recording"
+            case pressReturnAfterPaste = "press_return_after_paste"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.language = try container.decodeIfPresent(SupportedLanguage.self, forKey: .language) ?? .simplifiedChinese
+            self.interfaceTheme = try container.decodeIfPresent(InterfaceTheme.self, forKey: .interfaceTheme) ?? .system
+            self.preferredMicrophoneUID = try container.decodeIfPresent(String.self, forKey: .preferredMicrophoneUID) ?? ""
+            self.preferredMicrophoneName = try container.decodeIfPresent(String.self, forKey: .preferredMicrophoneName) ?? ""
+            self.muteAudioWhileRecording = try container.decodeIfPresent(Bool.self, forKey: .muteAudioWhileRecording) ?? false
+            self.pressReturnAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .pressReturnAfterPaste) ?? false
         }
     }
 
     struct ASRSection: Codable, Equatable {
         var backend: ASRBackend
         var remote: RemoteASRSection
+        var sendWindowContext: Bool
 
         init(
             backend: ASRBackend = .appleSpeech,
-            remote: RemoteASRSection = .init()
+            remote: RemoteASRSection = .init(),
+            sendWindowContext: Bool = true
         ) {
             self.backend = backend
             self.remote = remote
+            self.sendWindowContext = sendWindowContext
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case backend
+            case remote
+            case sendWindowContext = "send_window_context"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.backend = try container.decodeIfPresent(ASRBackend.self, forKey: .backend) ?? .appleSpeech
+            self.remote = try container.decodeIfPresent(RemoteASRSection.self, forKey: .remote) ?? .init()
+            self.sendWindowContext = try container.decodeIfPresent(Bool.self, forKey: .sendWindowContext) ?? true
         }
     }
 
@@ -93,17 +135,20 @@ struct VoicePiFileConfiguration: Codable, Equatable {
         var translationProvider: TranslationProvider
         var refinementProvider: RefinementProvider
         var targetLanguage: SupportedLanguage
+        var spaceBetweenCJKAndLatin: Bool
 
         init(
             postProcessingMode: PostProcessingMode = .refinement,
             translationProvider: TranslationProvider = .appleTranslate,
             refinementProvider: RefinementProvider = .llm,
-            targetLanguage: SupportedLanguage = .english
+            targetLanguage: SupportedLanguage = .english,
+            spaceBetweenCJKAndLatin: Bool = true
         ) {
             self.postProcessingMode = postProcessingMode
             self.translationProvider = translationProvider
             self.refinementProvider = refinementProvider
             self.targetLanguage = targetLanguage
+            self.spaceBetweenCJKAndLatin = spaceBetweenCJKAndLatin
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -111,6 +156,16 @@ struct VoicePiFileConfiguration: Codable, Equatable {
             case translationProvider = "translation_provider"
             case refinementProvider = "refinement_provider"
             case targetLanguage = "target_language"
+            case spaceBetweenCJKAndLatin = "space_between_cjk_and_latin"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.postProcessingMode = try container.decodeIfPresent(PostProcessingMode.self, forKey: .postProcessingMode) ?? .refinement
+            self.translationProvider = try container.decodeIfPresent(TranslationProvider.self, forKey: .translationProvider) ?? .appleTranslate
+            self.refinementProvider = try container.decodeIfPresent(RefinementProvider.self, forKey: .refinementProvider) ?? .llm
+            self.targetLanguage = try container.decodeIfPresent(SupportedLanguage.self, forKey: .targetLanguage) ?? .english
+            self.spaceBetweenCJKAndLatin = try container.decodeIfPresent(Bool.self, forKey: .spaceBetweenCJKAndLatin) ?? true
         }
     }
 
@@ -150,19 +205,22 @@ struct VoicePiFileConfiguration: Codable, Equatable {
         var modeCycle: ShortcutSection
         var processor: ShortcutSection
         var promptCycle: ShortcutSection
+        var triggerMode: ActivationTriggerMode
 
         init(
             activation: ShortcutSection = .init(keyCodes: [35], modifierFlags: 262_144),
             cancel: ShortcutSection = .init(keyCodes: [47], modifierFlags: 262_144),
             modeCycle: ShortcutSection = .init(),
             processor: ShortcutSection = .init(),
-            promptCycle: ShortcutSection = .init()
+            promptCycle: ShortcutSection = .init(),
+            triggerMode: ActivationTriggerMode = .tap
         ) {
             self.activation = activation
             self.cancel = cancel
             self.modeCycle = modeCycle
             self.processor = processor
             self.promptCycle = promptCycle
+            self.triggerMode = triggerMode
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -171,6 +229,17 @@ struct VoicePiFileConfiguration: Codable, Equatable {
             case modeCycle = "mode_cycle"
             case processor
             case promptCycle = "prompt_cycle"
+            case triggerMode = "trigger_mode"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.activation = try container.decodeIfPresent(ShortcutSection.self, forKey: .activation) ?? .init(keyCodes: [35], modifierFlags: 262_144)
+            self.cancel = try container.decodeIfPresent(ShortcutSection.self, forKey: .cancel) ?? .init(keyCodes: [47], modifierFlags: 262_144)
+            self.modeCycle = try container.decodeIfPresent(ShortcutSection.self, forKey: .modeCycle) ?? .init()
+            self.processor = try container.decodeIfPresent(ShortcutSection.self, forKey: .processor) ?? .init()
+            self.promptCycle = try container.decodeIfPresent(ShortcutSection.self, forKey: .promptCycle) ?? .init()
+            self.triggerMode = try container.decodeIfPresent(ActivationTriggerMode.self, forKey: .triggerMode) ?? .tap
         }
     }
 

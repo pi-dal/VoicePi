@@ -5,6 +5,7 @@ import ApplicationServices
 import Combine
 import Foundation
 import Speech
+import VoicePiCore
 
 @MainActor
 final class AppController: NSObject {
@@ -13,7 +14,7 @@ final class AppController: NSObject {
     let modeCycleShortcutAction = ShortcutActionController()
     let promptCycleShortcutAction = ShortcutActionController()
     let processorShortcutAction = ShortcutActionController()
-    let cancelShortcutAction = ShortcutActionController()
+    let cancelShortcutAction = ShortcutActionController(allowBareEscape: true)
     let speechRecorder = SpeechRecorder(localeIdentifier: SupportedLanguage.default.localeIdentifier)
     let floatingPanelController = FloatingPanelController()
     private var _inputFallbackPanelController: InputFallbackPanelController?
@@ -124,6 +125,7 @@ final class AppController: NSObject {
     let remoteASRClient = RemoteASRClient()
     let realtimeASRSessionCoordinator = RealtimeASRSessionCoordinator()
     let textInjector = TextInjector.shared
+    let systemAudioMuter = SystemAudioMuter()
     let postInjectionLearningCoordinator = PostInjectionLearningCoordinator()
     let updateChecker = GitHubReleaseUpdateChecker()
     let homebrewInstallationDetector = HomebrewInstallationDetector()
@@ -173,6 +175,9 @@ final class AppController: NSObject {
     var externalProcessorResultSession: ExternalProcessorResultSession?
     var activeRecordingWorkflowOverride: RecordingWorkflowOverride?
     var activeCapturedSourceSnapshot: CapturedSourceSnapshot?
+    var activeRecordingFrontmostPID: pid_t?
+    var activeASRContextTask: Task<ASRCaptureContext, Never>?
+    var activationTriggerStateMachine = ActivationTriggerStateMachine()
     var activeRecordingStartedAt: Date?
     var activeRecordingLatencyTrace: RecordingLatencyTrace?
     var activeFloatingRefiningPresentationStartedAt: Date?
@@ -213,9 +218,21 @@ final class AppController: NSObject {
         }
 
         speechRecorder.delegate = self
+        activationTriggerStateMachine.mode = model.activationTriggerMode
+        model.$activationTriggerMode
+            .removeDuplicates()
+            .sink { [weak self] mode in
+                self?.activationTriggerStateMachine.mode = mode
+            }
+            .store(in: &cancellables)
         recordingShortcutAction.onPress = { [weak self] in
             Task { @MainActor [weak self] in
-                self?.beginRecording()
+                self?.handleActivationShortcutPress()
+            }
+        }
+        recordingShortcutAction.onRelease = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleActivationShortcutRelease()
             }
         }
         recordingShortcutAction.shortcut = model.activationShortcut
@@ -261,6 +278,10 @@ final class AppController: NSObject {
         applyUpdateExperience(.idle(source: .unknown))
         bootstrapHotkeyMonitoring()
         startConfigWatcher()
+        AudioInputDevices.startObservingChanges()
+        ASRContextCapture.startPreparingElectronApps { [weak self] in
+            self?.model.sendWindowContext ?? false
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -324,6 +345,10 @@ final class AppController: NSObject {
         processorShortcutAction.stop()
         cancelShortcutAction.stop()
         recordingStartupTask?.cancel()
+        activeASRContextTask?.cancel()
+        activeASRContextTask = nil
+        systemAudioMuter.restore()
+        ASRContextCapture.stopPreparingElectronApps()
         externalProcessorRefiner.shutdownSynchronously()
 
         if speechRecorder.isRecording {

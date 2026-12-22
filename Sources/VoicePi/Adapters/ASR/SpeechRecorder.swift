@@ -132,7 +132,7 @@ private final class AudioTapSessionContext: @unchecked Sendable {
 final class SpeechRecorder: NSObject {
     weak var delegate: SpeechRecorderDelegate?
 
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine = AVAudioEngine()
     private let stopPolicy: SpeechRecorderStopPolicy
     private let fileWriteQueue = DispatchQueue(label: "VoicePi.SpeechRecorder.FileWrite", qos: .utility)
 
@@ -180,7 +180,14 @@ final class SpeechRecorder: NSObject {
         self.localeIdentifier = localeIdentifier
         self.stopPolicy = stopPolicy
         super.init()
-        self.engineConfigObserver = NotificationCenter.default.addObserver(
+        observeAudioEngineConfigurationChanges()
+    }
+
+    private func observeAudioEngineConfigurationChanges() {
+        if let engineConfigObserver {
+            NotificationCenter.default.removeObserver(engineConfigObserver)
+        }
+        engineConfigObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: audioEngine,
             queue: .main
@@ -193,6 +200,19 @@ final class SpeechRecorder: NSObject {
                 self.cachedScratchBuffer = nil
             }
         }
+    }
+
+    private func recreateAudioEngine() {
+        removeTapIfNeeded()
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        audioEngine = AVAudioEngine()
+        needsEngineReset = false
+        cachedConverterKey = nil
+        cachedConverter = nil
+        cachedScratchBuffer = nil
+        observeAudioEngineConfigurationChanges()
     }
 
     deinit {
@@ -231,6 +251,7 @@ final class SpeechRecorder: NSObject {
     func startRecording(
         mode: SpeechRecorderMode = .appleSpeechStreaming,
         outputAudioFileURL: URL? = nil,
+        preferredMicrophoneUID: String? = nil,
         onCapturedAudioFrame: ((Data) -> Void)? = nil
     ) async throws {
         guard !isRecording else {
@@ -255,6 +276,18 @@ final class SpeechRecorder: NSObject {
         if needsEngineReset {
             audioEngine.reset()
             needsEngineReset = false
+        }
+
+        let trimmedMicUID = preferredMicrophoneUID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedMicUID.isEmpty,
+           let matchedDevice = AudioInputDevices.device(uid: trimmedMicUID) {
+            if !AudioInputDevices.applyInputDevice(matchedDevice.id, to: audioEngine) {
+                // Failed device binding can leave an AVAudioEngine silent; recreate to use system default cleanly.
+                recreateAudioEngine()
+            }
+        } else if !trimmedMicUID.isEmpty {
+            // Saved device unplugged — ensure engine uses current system default input cleanly.
+            recreateAudioEngine()
         }
 
         let inputNode = audioEngine.inputNode

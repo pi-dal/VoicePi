@@ -171,27 +171,22 @@ struct AppControllerInteractionTests {
 
     @Test
     @MainActor
-    func escapeCancelMonitorPlanUsesCombinedEventTapWhenBothPermissionsAreGranted() {
+    func escapeCancelMonitorPlanUsesTemporaryRegisteredHotkeyWithoutExtraPermissions() {
         #expect(
             AppController.escapeCancelMonitorPlan(
                 inputMonitoringState: .granted,
                 accessibilityState: .granted
             ) == AppController.HotkeyMonitorPlan(
-                strategy: .eventTap(.listenAndSuppress),
+                strategy: .registeredHotkey,
                 statusMessage: nil
             )
         )
-    }
-
-    @Test
-    @MainActor
-    func escapeCancelMonitorPlanStaysDisabledWhenAccessibilityIsMissing() {
         #expect(
             AppController.escapeCancelMonitorPlan(
-                inputMonitoringState: .granted,
+                inputMonitoringState: .denied,
                 accessibilityState: .denied
             ) == AppController.HotkeyMonitorPlan(
-                strategy: nil,
+                strategy: .registeredHotkey,
                 statusMessage: nil
             )
         )
@@ -228,14 +223,14 @@ struct AppControllerInteractionTests {
 
     @Test
     @MainActor
-    func cancelShortcutMonitorPlanRequiresAdvancedPathForEscape() {
+    func cancelShortcutMonitorPlanUsesTemporaryRegisteredHotkeyForEscape() {
         #expect(
             AppController.cancelShortcutMonitorPlan(
                 shortcut: ActivationShortcut(keyCodes: [53], modifierFlagsRawValue: 0),
-                inputMonitoringState: .granted,
-                accessibilityState: .granted
+                inputMonitoringState: .denied,
+                accessibilityState: .denied
             ) == AppController.HotkeyMonitorPlan(
-                strategy: .eventTap(.listenAndSuppress),
+                strategy: .registeredHotkey,
                 statusMessage: nil
             )
         )

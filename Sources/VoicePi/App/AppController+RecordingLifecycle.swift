@@ -2,9 +2,11 @@ import AppKit
 import AppUpdater
 import AVFoundation
 import ApplicationServices
+import Carbon
 import Combine
 import Foundation
 import Speech
+import VoicePiCore
 
 @MainActor
 extension AppController {
@@ -24,7 +26,8 @@ extension AppController {
         let initialSnapshot: EditableTextTargetSnapshot? = needsSelectionCheck
             ? editableTextTargetInspector.currentSnapshot(scope: .selectionCapture)
             : nil
-        let frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let frontmostApp = NSWorkspace.shared.frontmostApplication
+        let frontmostBundleID = frontmostApp?.bundleIdentifier
         let confirmedSelectionForRewrite = initialSnapshot.map {
             rewriteSelectionAnchor(from: $0, sourceApplicationBundleID: frontmostBundleID) != nil
         } ?? false
@@ -53,6 +56,7 @@ extension AppController {
 
         isStartingRecording = true
         activeRecordingWorkflowOverride = workflowOverride
+        activeRecordingFrontmostPID = frontmostApp?.processIdentifier
         let captureWorkflow = Self.effectiveProcessingWorkflow(
             postProcessingMode: model.postProcessingMode,
             refinementProvider: model.refinementProvider,
@@ -90,6 +94,27 @@ extension AppController {
             llmRefiner.prewarmConnection(for: model.llmConfiguration)
         }
 
+        activeASRContextTask?.cancel()
+        if model.asrBackend.isRemoteBackend {
+            let dictionaryTerms = model.enabledDictionaryEntries.map(\.canonical)
+            let includeWindowContext = model.sendWindowContext
+            activeASRContextTask = Task {
+                await ASRContextCapture.capture(
+                    frontmostApp: frontmostApp,
+                    dictionaryTerms: dictionaryTerms,
+                    includeWindowContext: includeWindowContext
+                )
+            }
+            if model.asrBackend == .remoteOpenAICompatible {
+                remoteASRClient.prewarmConnection(
+                    for: model.remoteASRConfiguration,
+                    backend: model.asrBackend
+                )
+            }
+        } else {
+            activeASRContextTask = nil
+        }
+
         recordingStartupTask?.cancel()
         recordingStartupTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -125,15 +150,24 @@ extension AppController {
                 self.model.updateOverlayRecording(transcript: "", level: 0)
                 self.statusBarController?.setRecording(true)
 
+                if self.model.muteAudioWhileRecording {
+                    self.systemAudioMuter.muteIfNeeded()
+                }
+
                 if self.model.asrBackend.usesRealtimeStreaming {
                     try await self.startRealtimeRecordingSession()
                 } else {
-                    try await self.speechRecorder.startRecording(mode: self.model.asrBackend.speechRecorderMode)
+                    try await self.speechRecorder.startRecording(
+                        mode: self.model.asrBackend.speechRecorderMode,
+                        preferredMicrophoneUID: self.model.preferredMicrophoneUID
+                    )
                 }
                 guard !Task.isCancelled else {
+                    self.systemAudioMuter.restore()
                     return
                 }
             } catch {
+                self.systemAudioMuter.restore()
                 self.statusBarController?.setRecording(false)
                 self.floatingPanelController.hide()
                 self.model.hideOverlay()
@@ -260,6 +294,7 @@ extension AppController {
                     self.realtimeAudioFramePump = nil
                     await self.realtimeASRSessionCoordinator.cancelConnecting()
                     self.speechRecorder.cancelImmediately()
+                    self.systemAudioMuter.restore()
                     self.finishActiveRecordingLatency(.cancelled)
                     self.isStartingRecording = false
                     self.clearActiveRecordingWorkflowState()
@@ -280,6 +315,7 @@ extension AppController {
 
         guard speechRecorder.isRecording else { return }
         isProcessingRelease = true
+        systemAudioMuter.restore()
         statusBarController?.setRecording(false)
 
         processingTask = Task { @MainActor [weak self] in
@@ -366,11 +402,20 @@ extension AppController {
                 self.finishActiveRecordingLatency(.failed(failureMessage))
                 self.floatingPanelController.hide()
             } else {
+                let deliveredText = Self.formatTranscriptForOutput(
+                    finalText,
+                    spaceBetweenCJKAndLatin: self.model.spaceBetweenCJKAndLatin
+                )
+                let expectedPID = self.activeRecordingFrontmostPID
+                let currentPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
                 // Only editability and target identity are needed on stop-to-delivery (zero document/selection AX IPC).
                 let targetSnapshot = self.editableTextTargetInspector.currentSnapshot(scope: .targetIdentityOnly)
                 switch Self.transcriptDeliveryRoute(
-                    for: finalText,
-                    targetInspection: targetSnapshot.inspection
+                    for: deliveredText,
+                    targetInspection: targetSnapshot.inspection,
+                    isSecureEventInputEnabled: IsSecureEventInputEnabled(),
+                    expectedApplicationPID: expectedPID,
+                    currentApplicationPID: currentPID
                 ) {
                 case .emptyResult:
                     await self.ensureFloatingRefiningOverlayRemainsVisibleIfNeeded()
@@ -381,11 +426,15 @@ extension AppController {
                 case .injectableTarget:
                     await self.ensureFloatingRefiningOverlayRemainsVisibleIfNeeded()
                     do {
-                        let injectionRecord = try await self.textInjector.injectAndRecord(text: finalText)
+                        let injectionRecord = try await self.textInjector.injectAndRecord(
+                            text: deliveredText,
+                            pressReturnAfterPaste: self.model.pressReturnAfterPaste,
+                            expectedApplicationPID: expectedPID
+                        )
                         self.markActiveRecordingLatency(.injectionCompleted)
                         self.statusBarController?.setTransientStatus("Injected")
                         self.model.recordHistoryEntry(
-                            text: finalText,
+                            text: deliveredText,
                             recordingDurationMilliseconds: recordingDurationMilliseconds
                         )
                         self.beginPostInjectionLearning(
@@ -416,9 +465,9 @@ extension AppController {
                 case .fallbackPanel:
                     await self.ensureFloatingRefiningOverlayRemainsVisibleIfNeeded()
                     self.recentInsertionRewriteCoordinator.cancelTracking()
-                    if let payload = InputFallbackPanelPayload(text: finalText) {
+                    if let payload = InputFallbackPanelPayload(text: deliveredText) {
                         self.model.recordHistoryEntry(
-                            text: finalText,
+                            text: deliveredText,
                             recordingDurationMilliseconds: recordingDurationMilliseconds
                         )
                         self.presentInputFallbackPanel(payload)

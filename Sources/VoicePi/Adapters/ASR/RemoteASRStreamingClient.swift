@@ -1,4 +1,5 @@
 import Foundation
+import VoicePiCore
 
 enum RemoteASRStreamEvent: Equatable {
     case partial(text: String)
@@ -49,8 +50,27 @@ protocol RemoteASRStreamingClient: AnyObject {
         language: SupportedLanguage
     ) async throws
 
+    func connect(
+        configuration: RemoteASRConfiguration,
+        backend: ASRBackend,
+        language: SupportedLanguage,
+        captureContext: ASRCaptureContext
+    ) async throws
+
     func sendPCM16LEFrame(_ frame: Data) async throws
     func finishInput() async throws
     func awaitFinalResult(timeoutSeconds: Double) async throws -> String
     func close() async
+}
+
+extension RemoteASRStreamingClient {
+    func connect(
+        configuration: RemoteASRConfiguration,
+        backend: ASRBackend,
+        language: SupportedLanguage,
+        captureContext: ASRCaptureContext
+    ) async throws {
+        _ = captureContext
+        try await connect(configuration: configuration, backend: backend, language: language)
+    }
 }
